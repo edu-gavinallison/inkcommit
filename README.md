@@ -2,7 +2,9 @@
 
 Handwritten notes that work like git. Write with a pencil, commit, and one tap files it.
 
-[![Watch the 77-second demo](docs/demo.png)](https://github.com/edu-gavinallison/inkcommit/blob/main/docs/demo.mp4)
+[![Demo video](docs/demo.png)](https://github.com/edu-gavinallison/inkcommit/raw/main/docs/demo.mp4)
+
+[Download the 77-second demo](https://github.com/edu-gavinallison/inkcommit/raw/main/docs/demo.mp4) (8 MB)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
