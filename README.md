@@ -116,6 +116,10 @@ npm install
 npm run check
 ```
 
+## How this was built
+
+I came up with Inkcommit, decided how it should work, and tested it on my own iPad with an Apple Pencil. Most of the code was written with Claude Code, which is why Claude is listed as a co-author on the commits.
+
 Inkcommit was built privately and published as one first commit. Changes since then are in the history.
 
 ## License
