@@ -1372,3 +1372,75 @@ mark {
     transition: none !important;
   }
 }
+
+/* phones */
+@media (max-width: 560px) {
+  #room > header,
+  #library.wide #room > header {
+    gap: 6px;
+    padding-left: 8px;
+    padding-right: 12px;
+  }
+  #title {
+    font-size: 21px;
+  }
+  #new {
+    padding: 0 11px;
+  }
+  #new span {
+    display: none;
+  }
+  .pages {
+    grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+    gap: 20px 16px;
+    padding: 8px 16px 32px;
+  }
+  #bar .top {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  #bar .name {
+    justify-self: center;
+    padding: 0 4px;
+  }
+  #bar #zoom {
+    display: none;
+  }
+  #bar .go {
+    padding: 0 12px;
+    margin-left: 2px;
+  }
+  #bar .main {
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sort {
+    display: block;
+    overflow-y: auto;
+  }
+  .sort .list,
+  .sort .form {
+    overflow: visible;
+    border: 0;
+  }
+  .sort .view {
+    height: 60vh;
+  }
+  #history {
+    grid-template: auto 30% minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  #history .top {
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+  }
+  #history h1 {
+    flex: 1 1 60%;
+  }
+  #history .top .plain {
+    padding: 0 10px;
+  }
+  .commits {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
