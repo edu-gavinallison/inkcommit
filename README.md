@@ -2,9 +2,9 @@
 
 Handwritten notes that work like git. Write with a pencil, commit, and one tap files it.
 
-[![Demo video](docs/demo.png)](https://github.com/edu-gavinallison/inkcommit/raw/main/docs/demo.mp4)
+[![Watch the 77-second demo](docs/demo.png)](https://inkcommit.gavinallison.com)
 
-[Download the 77-second demo](https://github.com/edu-gavinallison/inkcommit/raw/main/docs/demo.mp4) (8 MB)
+[Watch the 77-second demo](https://inkcommit.gavinallison.com)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
@@ -76,4 +76,4 @@ npm test
 
 ## License
 
-MIT for the code. The demo video isn't included: its music was made with ElevenLabs and has its own terms.
+MIT
