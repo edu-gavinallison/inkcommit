@@ -2,6 +2,8 @@
 
 Handwritten notes that work like git. Write with a pencil, commit, and one tap files it.
 
+[![Watch the 77-second demo](docs/demo.png)](https://github.com/edu-gavinallison/inkcommit/blob/main/docs/demo.mp4)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
   <img src="docs/library.png" alt="All notes, with subjects and projects in the sidebar">
@@ -22,7 +24,7 @@ Also: pressure-sensitive pen, highlighter and eraser, shapes that straighten whe
 | --- | --- |
 | ![A page with a chart and highlighter](docs/writing.png) | ![Claude's suggested title, subject and tags](docs/sorting.png) |
 
-The notes in these pictures are made up.
+The notes in the video and pictures are made up.
 
 ## Start
 
@@ -72,4 +74,4 @@ npm test
 
 ## License
 
-MIT
+MIT for the code. The demo video isn't included: its music was made with ElevenLabs and has its own terms.
