@@ -633,18 +633,62 @@ test('every commit becomes a real git commit; filing moves it; deleting removes 
   a.write(n);
   a.commit(n, 'Third');
   await a.go();
-  await until(() => log().length === 3);
-  assert.match(git('log', '-1', '--format=%B'), /Third[\s\S]*Also:\n- Second/);
+  await until(() => log().length === 4);
+  assert.match(log()[1], /: Second$/);
+  assert.match(log()[0], /: Third$/);
+  assert.match(
+    git('show', 'HEAD:' + `robot-arm/café-plans-${n.id.slice(0, 4)}/note.md`),
+    /Project: Robot arm/,
+  );
+  const kept = () => fs.readdir(path.join(m.data, 'commit-pages'));
+  await until(async () => (await kept()).join() === n.commits.at(-1).id); // the rest is in git now
   await m.restart();
   await new Promise((r) => setTimeout(r, 150));
-  assert.equal(log().length, 3, 'a restart adds nothing');
+  assert.equal(log().length, 4, 'a restart adds nothing');
+  n.title = 'Café';
+  touch(n);
+  await a.go();
+  await until(() => log().length === 5);
+  assert.equal(log()[0], 'Rename to "Café"');
+  assert.match(git('show', `HEAD:robot-arm/café-${n.id.slice(0, 4)}/note.md`), /^# Café\n/);
   n.state = 'gone';
   n.gone = Date.now();
   touch(n);
   await a.go();
-  await until(() => log().length === 4);
+  await until(() => log().length === 6);
   assert.equal(git('ls-files'), '');
   assert.equal(git('remote'), '');
+});
+test('writing on while Claude reads does not lose a git commit', async (t) => {
+  let answerNow;
+  const m = await mac(t, {
+      settings: { ai: true, git: true },
+      run: () => new Promise((ok) => (answerNow = () => ok(answer({ change: 'Add a line' })))),
+    }),
+    a = device(m),
+    n = a.make('draft', 'Pots'),
+    log = () =>
+      execFileSync('git', ['-C', path.join(m.data, 'git'), 'log', '--all', '--format=%s'], {
+        encoding: 'utf8',
+      }).trim();
+  a.commit(n);
+  await a.go();
+  await until(() => answerNow);
+  a.write(n);
+  await a.go();
+  assert.equal(log(), '', 'it waits for the answer');
+  answerNow();
+  await until(() => log() === 'Pots: First version');
+  a.commit(n, 'Mine');
+  a.write(n);
+  a.commit(n);
+  answerNow = null;
+  await a.go();
+  await until(() => answerNow);
+  await until(() => log().startsWith('Pots: Mine'));
+  answerNow();
+  await until(() => log().startsWith('Pots: Add a line'));
+  assert.equal(log().split('\n').length, 3);
 });
 test('folder names are safe whatever a note is called', () => {
   assert.equal(slug('../..//etc'), 'etc');

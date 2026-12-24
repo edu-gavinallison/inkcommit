@@ -121,6 +121,7 @@ export function createSync({
       n.rev = (await r.json()).rev;
       n.acked = stamp;
       n.sent = n.sent.slice(n.sent.indexOf(stamp) + 1);
+      again = true; // the computer may now name commits it lacks
       await put([n]);
       return true;
     }

@@ -1,12 +1,13 @@
-// Every commit, once more as a commit in a real git repository (data/git): a picture of each page and the words on it, in a
+// Every commit of a note, once more as a commit in a real git repository (data/git): a picture of each page and the words on it, in a
 // folder named after the project or subject. Made from what is stored, so it catches up after a restart. It is a copy for
 // reading and backing up; nothing here is read back into the notes, and nothing is ever pushed anywhere.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeSafely, type Commit, type Store } from './store.ts';
+import { writeSafely, type Commit, type Doc, type Store } from './store.ts';
 
-type Have = Record<string, { commit: string; at: string }>;
+/** Per note: the last commit written, its folder, and the top of its note.md. */
+type Have = Record<string, { commit: string; at: string; head?: string }>;
 export const slug = (s: string) =>
   s
     .normalize('NFC')
@@ -15,6 +16,27 @@ export const slug = (s: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 60)
     .replace(/-+$/, '') || 'untitled';
+
+/** The time zone as git writes it, such as -0500. */
+const zone = (at: number) => {
+  const m = -new Date(at).getTimezoneOffset(),
+    two = (n: number) => String(n).padStart(2, '0');
+  return `${m < 0 ? '-' : '+'}${two(Math.floor(Math.abs(m) / 60))}${two(Math.abs(m) % 60)}`;
+};
+const headOf = (title: string, n: Partial<Doc>) =>
+  [
+    `# ${title}`,
+    n.about,
+    [
+      n.project && `Project: ${n.project}`,
+      n.subject && `Subject: ${n.subject}`,
+      n.tags?.length && `Tags: ${n.tags.join(', ')}`,
+    ]
+      .filter(Boolean)
+      .join('  \n'),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
 export async function startMirror(
   store: Store,
@@ -41,7 +63,7 @@ export async function startMirror(
           'core.hooksPath=/dev/null',
           ...args,
         ],
-        { env: at ? { ...env, GIT_AUTHOR_DATE: new Date(at).toISOString() } : env },
+        { env: at ? { ...env, GIT_AUTHOR_DATE: `@${Math.floor(at / 1000)} ${zone(at)}` } : env },
         (e, out, err) => (e ? no(new Error(err || e.message)) : ok(out)),
       ),
     );
@@ -55,7 +77,7 @@ export async function startMirror(
     await git(['init', '-q', '-b', 'main']);
   } catch (e) {
     log(`No git copy: ${(e as Error).message}`);
-    return { poke: () => {}, stop: async () => {}, repo };
+    return null;
   }
   try {
     have = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -64,80 +86,81 @@ export async function startMirror(
   }
   const save = async (message: string, at?: number) => {
     await git(['add', '-A']);
-    if ((await git(['status', '--porcelain'])).trim()) await git(['commit', '-q', '-m', message], at);
+    // A version always gets its commit, even one whose pictures came out the same.
+    if (at || (await git(['status', '--porcelain'])).trim())
+      await git(['commit', '-q', '--allow-empty', '-m', message], at);
     await writeSafely(file, JSON.stringify(have));
   };
 
   async function round() {
     for (const [id, e] of store.index) {
       if (stopped) return;
-      const h = have[id],
-        n = e.info,
-        title = n.title || e.read?.guess?.title || 'Untitled',
-        newest = n.commits?.at(-1);
+      const n = e.info,
+        commits = n.commits ?? [],
+        title = n.title || e.read?.guess?.title || 'Untitled';
       if (e.purged || n.state === 'gone') {
-        if (h) {
-          await fs.rm(path.join(repo, h.at), { recursive: true, force: true });
+        if (have[id]) {
+          await fs.rm(path.join(repo, have[id].at), { recursive: true, force: true });
           delete have[id];
           await save(`Delete "${n.title || 'a note'}"`);
         }
         continue;
       }
-      if (!newest) continue;
+      if (!commits.length) continue;
       const where = n.state === 'filed' ? n.project || n.subject || 'Unsorted' : 'To sort',
         at = path.join(slug(where), `${slug(title)}-${id.slice(0, 4)}`),
-        to = path.join(repo, at);
+        to = path.join(repo, at),
+        note = path.join(to, 'note.md'),
+        head = headOf(title, n);
       const move = async () => {
-        if (h && h.at !== at) {
-          await fs.mkdir(path.dirname(to), { recursive: true });
-          await fs.rename(path.join(repo, h.at), to).catch(() => {});
-        }
+        const from = have[id]?.at;
+        if (!from || from === at) return;
+        await fs.mkdir(path.dirname(to), { recursive: true });
+        await fs.rename(path.join(repo, from), to).catch(() => {});
       };
-      const read = e.read?.ink === newest.ink ? e.read : undefined;
-      if (
-        h?.commit !== newest.id &&
-        e.pictured === newest.ink &&
-        (!ai() || (read && read.status !== 'reading'))
-      ) {
-        const pages = await store.pictures(id);
-        if (!pages || store.index.get(id)?.pictured !== newest.ink) continue;
+      const messageOf = (c: Commit) => c.message || e.read?.said?.[c.id] || '';
+
+      // Oldest first. A commit without pictures (from another device's copy, say) is named in the next one that has them.
+      let skipped: string[] = [];
+      for (let i = commits.findIndex((c) => c.id === have[id]?.commit) + 1; i < commits.length; i++) {
+        const c = commits[i],
+          read = e.read?.ink === c.ink && e.read.status !== 'reading' ? e.read : undefined;
+        if (!store.hasPicturesOf(id, c)) {
+          skipped.push(messageOf(c) || 'Update');
+          continue;
+        }
+        if (i === commits.length - 1 && ai() && !read) break; // Claude's words and message come first
+        const pages = await store.picturesOf(id, c);
+        if (!pages) break;
         await move();
         await fs.rm(to, { recursive: true, force: true });
         await fs.mkdir(to, { recursive: true });
-        for (const [i, p] of pages.entries()) await fs.writeFile(path.join(to, `page-${i + 1}.jpg`), p);
-        await fs.writeFile(
-          path.join(to, 'note.md'),
-          [
-            `# ${title}`,
-            n.about,
-            [
-              n.project && `Project: ${n.project}`,
-              n.subject && `Subject: ${n.subject}`,
-              n.tags?.length && `Tags: ${n.tags.join(', ')}`,
-            ]
-              .filter(Boolean)
-              .join('  \n'),
-            read?.text,
-          ]
-            .filter(Boolean)
-            .join('\n\n') + '\n',
-        );
-        const from = n.commits!.findIndex((c) => c.id === h?.commit) + 1,
-          say = (c: Commit) => c.message || e.read?.said?.[c.id] || '',
-          list = n.commits!.slice(from);
-        const first = say(newest) || (from ? 'Update' : 'First version'),
-          rest = list.slice(0, -1).map(say).filter(Boolean);
-        have[id] = { commit: newest.id, at };
-        await save(
-          `${title}: ${first}${rest.length ? `\n\nAlso:\n${rest.map((r) => `- ${r}`).join('\n')}` : ''}`,
-          newest.at,
-        );
-      } else if (h && h.at !== at) {
-        await move();
-        have[id] = { ...h, at };
-        await save(`Move "${title}" to ${where}`);
+        for (const [k, p] of pages.entries()) await fs.writeFile(path.join(to, `page-${k + 1}.jpg`), p);
+        await fs.writeFile(note, [head, read?.text].filter(Boolean).join('\n\n') + '\n');
+        have[id] = { commit: c.id, at, head };
+        const also = skipped.length ? `\n\nAlso:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
+        await save(`${title}: ${messageOf(c) || (i ? 'Update' : 'First version')}${also}`, c.at);
+        skipped = [];
       }
+
+      const h = have[id];
+      if (!h || (h.at === at && (h.head === undefined || h.head === head))) continue;
+      const moved = path.dirname(h.at) !== path.dirname(at),
+        renamed = h.at !== at;
+      await move();
+      const old = await fs.readFile(note, 'utf8').catch(() => '');
+      if (h.head !== undefined && old.startsWith(h.head))
+        await fs.writeFile(note, [head, old.slice(h.head.length).trim()].filter(Boolean).join('\n\n') + '\n');
+      have[id] = { ...h, at, ...(h.head === undefined ? {} : { head }) };
+      await save(
+        moved
+          ? `Move "${title}" to ${where}`
+          : renamed
+            ? `Rename to "${title}"`
+            : `Update the details of "${title}"`,
+      );
     }
+    await store.tidyPictures((id) => have[id]?.commit);
   }
   function poke() {
     if (stopped) return;
