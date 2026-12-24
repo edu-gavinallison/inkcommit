@@ -68,17 +68,18 @@ const own = (kind) =>
       .map((x) => x.name),
   filed = (k) => items.filter((n) => n.state === 'filed').map((n) => n[k]);
 const projects = () => [...new Set([...own('project'), ...filed('project')])].filter(Boolean);
-const subjects = () =>
-  [
+const keyFor = (kind, name) => `${kind}:${name.toLowerCase()}`;
+/** The ones in settings.json count until someone renames or removes them here. */
+const subjects = () => {
+  const changed = new Set(extras.all().map((x) => x.key));
+  return [
     ...new Set([
-      ...setup.subjects,
-      ...extras
-        .all()
-        .filter((x) => x.kind === 'subject' && !x.gone)
-        .map((x) => x.name),
-      ...items.filter((n) => n.state === 'filed').map((n) => n.subject),
+      ...setup.subjects.filter((s) => !changed.has(keyFor('subject', s))),
+      ...own('subject'),
+      ...filed('subject'),
     ]),
   ].filter(Boolean);
+};
 
 // Page pictures are drawn when they come into view, then kept, so a long archive stays quick.
 const shots = new Map(),
@@ -122,15 +123,69 @@ const drafting = (n) => n.state === 'draft' || (n.state === 'filed' && changed(n
 const addSubject = (done) =>
   ask('New subject', '', 'Add', (s) => {
     const same = subjects().find((x) => x.toLowerCase() === s.toLowerCase());
-    if (!same) extras.put({ key: `subject:${s.toLowerCase()}`, kind: 'subject', name: s });
+    if (!same) extras.put({ key: keyFor('subject', s), kind: 'subject', name: s });
     done(same ?? s);
   });
 const addProject = (done) =>
   ask('New project', '', 'Add', (s) => {
     const same = projects().find((x) => x.toLowerCase() === s.toLowerCase());
-    if (!same) extras.put({ key: `project:${s.toLowerCase()}`, kind: 'project', name: s });
+    if (!same) extras.put({ key: keyFor('project', s), kind: 'project', name: s });
     done(same ?? s);
   });
+/** Every note there moves along. Claude's older suggestion still has the old name, so it counts as answered. */
+function relabel(kind, from, to) {
+  for (const n of items) {
+    if (n[kind] === from) {
+      n[kind] = to;
+      if (n.read) n.settled = n.read.ink;
+      keep(n);
+    }
+    if (n.state !== 'sort' || (n.choice?.[kind] !== from && guessOf(n)?.[kind] !== from)) continue;
+    n.choice ??= { subject: '', project: '', tags: [], ...structuredClone(guessOf(n) ?? {}) };
+    n.choice[kind] = to;
+    n.touched = true;
+    store(n).catch(() => {});
+  }
+}
+function placeOptions(kind, name) {
+  const at = (s) => go('filed', kind === 'project' ? `project:${s}` : s),
+    here = items.filter((n) => n[kind] === name && n.state !== 'gone'),
+    gone = { key: keyFor(kind, name), kind, name, gone: true };
+  return [
+    [
+      'Rename',
+      () =>
+        ask(`Rename ${kind}`, name, 'Rename', (v) => {
+          if (v === name) return;
+          const others = (kind === 'subject' ? subjects() : projects()).filter((x) => x !== name),
+            to = others.find((x) => x.toLowerCase() === v.toLowerCase()) ?? v;
+          if (keyFor(kind, to) !== gone.key) extras.put(gone);
+          extras.put({ key: keyFor(kind, to), kind, name: to });
+          relabel(kind, name, to);
+          at(to);
+        }),
+    ],
+    [
+      'Remove',
+      () => {
+        if (kind === 'subject' && here.length)
+          return toast(`${name} still has notes. Rename it, or move them first.`);
+        extras.put(gone);
+        relabel(kind, name, '');
+        go('filed');
+        toast(`Removed ${name}`, () => {
+          extras.put({ ...gone, gone: false });
+          for (const n of here) {
+            n[kind] = name;
+            keep(n);
+          }
+          at(name);
+        });
+      },
+      { class: 'bad' },
+    ],
+  ];
+}
 const go = (t, s = '') => {
   tab = t;
   subject = s;
@@ -186,6 +241,13 @@ function render() {
         : subject === GONE
           ? 'Recently deleted'
           : named(subject) || 'All notes';
+  const real = !query && tab === 'filed' && subject && subject !== GONE;
+  $('#place').hidden = !real;
+  $('#place').onclick = (e) =>
+    menu(
+      e.currentTarget,
+      placeOptions(subject.startsWith('project:') ? 'project' : 'subject', named(subject)),
+    );
   $('#views').hidden = !query && tab === 'sort';
   $('#views').replaceChildren(
     ...[
@@ -1237,10 +1299,11 @@ function commit() {
   };
 }
 
-$('#new').innerHTML = `${icon(I.write)}New note`;
+$('#new').innerHTML = `${icon(I.write)}<span>New note</span>`;
 $('#new').onclick = write;
 $('#hide').innerHTML = $('#show').innerHTML = icon(I.side);
 $('#prefs').innerHTML = icon(I.gear);
+$('#place').innerHTML = icon(I.more);
 const fold = (on) => {
   localStorage.setItem('wide', on ? '1' : '');
   $('#library').classList.toggle('wide', on);

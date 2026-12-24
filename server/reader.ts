@@ -144,7 +144,7 @@ export function startReader(
   const subjects = () =>
     [
       ...new Set([
-        ...defaults(),
+        ...defaults().filter((s) => !store.extras().some((x) => x.key === `subject:${s.toLowerCase()}`)),
         ...store
           .extras()
           .filter((x) => x.kind === 'subject' && !x.gone)

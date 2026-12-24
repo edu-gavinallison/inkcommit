@@ -335,11 +335,16 @@ h2 {
 #title {
   font-size: 26px;
   font-weight: 700;
-  margin-right: auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+#title + #place {
+  margin: 0 auto 0 -8px;
+}
+#title:has(+ [hidden]) {
+  margin-right: auto;
 }
 #new {
   display: flex;
