@@ -1,6 +1,6 @@
 # Inkcommit
 
-Handwritten notes that work like git. Write with a pencil, commit, and the note files itself.
+Handwritten notes that work like git. Write with a pencil, commit, and one tap files it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/library-dark.png">
@@ -9,7 +9,7 @@ Handwritten notes that work like git. Write with a pencil, commit, and the note 
 
 - **Commit ink.** Commit a note as often as you like. Every version is kept, and you can go back to any of them.
 - **See what changed.** New ink is green, erased ink is red. Press Play to watch a note grow.
-- **Sorted for you.** After a commit, Claude can suggest a title, subject, project and tags, write the commit message, and suggest a new home when a note has changed. Nothing is filed, moved or renamed until you accept.
+- **Filed with one tap.** After a commit, Claude can suggest a title, subject, project and tags, write the commit message, and suggest a new home when a note has changed. Nothing is filed, moved or renamed until you accept.
 - **A real git repository.** Every synced commit is also written to `data/git` as page pictures and text, so you can use `git log` on your handwriting.
 - **Yours.** Notes save on your device first, work offline, and sync to your own computer. No account.
 - **Images.** Add photos and screenshots, then write and highlight on top of them.

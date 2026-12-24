@@ -1,7 +1,7 @@
 {
   "name": "inkcommit",
   "version": "0.1.0",
-  "description": "Handwritten notes that work like git: write, commit, see what changed, and let them sort themselves.",
+  "description": "Handwritten notes that work like git: write, commit, see what changed, and file with one tap.",
   "license": "MIT",
   "private": true,
   "type": "module",
