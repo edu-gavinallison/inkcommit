@@ -521,7 +521,9 @@ async function choose(ai) {
     toast(ai ? 'Claude will read committed notes' : 'Sorting stays off');
     render();
     sync.run();
-  } catch {
+  } catch (e) {
+    if (e.status === 424)
+      return toast('Sorting needs Claude Code. Install it on your computer, sign in, then try again.');
     toast('Your computer can’t be reached. Try again when it can.');
   }
 }
@@ -532,7 +534,7 @@ async function getSetup(change) {
       ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) }
       : {},
   );
-  if (!r.ok) throw new Error('No settings');
+  if (!r.ok) throw Object.assign(new Error('No settings'), { status: r.status });
   const was = JSON.stringify(setup);
   setup = { ...(await r.json()), known: true };
   localStorage.setItem('setup', JSON.stringify(setup));
@@ -712,7 +714,7 @@ function renderSort(list) {
             sync.run();
             toast('Claude is trying again');
           } catch {
-            toast('Couldn’t reach your computer. Check that Tailscale is on.');
+            toast('Couldn’t reach your computer. Check that Inkcommit is running there.');
           }
         },
         { class: 'plain' },

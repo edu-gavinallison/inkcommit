@@ -1,6 +1,6 @@
 // Claude reads each note's newest commit, never ink that isn't committed yet: the words on the pages (for search) and a
 // suggested title, subject and tags. It gets no tools and its answer is only a suggestion. The note is already safe before any of this starts, whatever happens here.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import os from 'node:os';
 import type { Guess, Reading, Store } from './store.ts';
 
@@ -93,6 +93,9 @@ export const claude =
         }) + '\n',
       );
     });
+
+export const installed = (bin: string) =>
+  new Promise<boolean>((ok) => execFile(bin, ['--version'], { timeout: 15e3 }, (e) => ok(!e)));
 
 export function parse(answer: string): { text: string; guess: Guess; change: string } {
   const a = answer.indexOf('{'),
@@ -236,7 +239,8 @@ export function startReader(
     } catch (err) {
       log(`Reading ${id} failed (try ${tries}): ${(err as Error).message}`);
       fails.set(id, { ink, n: tries, next: Date.now() + (waits[tries] ?? 0) });
-      if (tries >= waits.length) {
+      const gone = (err as NodeJS.ErrnoException).code === 'ENOENT'; // no claude command: trying again won't help
+      if (gone || tries >= waits.length) {
         fails.delete(id);
         await say({ status: 'failed' }).catch(() => {});
       }

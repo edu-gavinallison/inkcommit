@@ -63,7 +63,7 @@ export function createCheck(ink) {
             if (!r.ok) throw 0;
             toast('Sent to your computer');
           } catch {
-            toast('Couldn’t reach your computer. Check that Tailscale is on.');
+            toast('Couldn’t reach your computer. Check that Inkcommit is running there.');
           }
         },
         { class: 'go' },

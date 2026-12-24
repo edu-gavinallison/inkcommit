@@ -1,5 +1,6 @@
-// Version history for ink. A stroke is known by a fingerprint of its content, as git does with files: the same fingerprint in
-// two versions is the same ink. A commit stores only strokes the earlier ones don't have, and is never changed afterwards.
+// Version history for ink. A stroke is known by a fingerprint of its content: the same fingerprint in two versions is
+// the same ink. A commit stores only strokes the earlier ones don't have, and is never changed afterwards.
+/** cyrb53 by bryc (public domain), plus the length. Quick and fine for telling strokes apart; not a cryptographic hash like git's. */
 export function keyOf(s) {
   const t = JSON.stringify(s);
   let a = 0xdeadbeef,

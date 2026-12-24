@@ -76,7 +76,9 @@ export async function startMirror(
   try {
     await git(['init', '-q', '-b', 'main']);
   } catch (e) {
-    log(`No git copy: ${(e as Error).message}`);
+    log(
+      `No git copy in data/git: ${(e as NodeJS.ErrnoException).code === 'ENOENT' ? 'git is not installed' : (e as Error).message}`,
+    );
     return null;
   }
   try {

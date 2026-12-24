@@ -36,6 +36,7 @@ async function mac(t, o = {}) {
         return (o.run ?? answer)(p);
       },
       reader: { waits: [0, 5, 5], log: () => {} },
+      hasClaude: o.hasClaude,
     });
   };
   await fs.writeFile(
@@ -55,6 +56,9 @@ async function mac(t, o = {}) {
     },
     get store() {
       return app.store;
+    },
+    get settings() {
+      return app.settings;
     },
     get mirror() {
       return app.mirror;
@@ -476,6 +480,20 @@ test('the server only answers its own pages', async (t) => {
     http.get(m.url + '/api/notes', { headers: { host: 'evil.example' } }, (r) => ok(r.statusCode)),
   );
   assert.equal(other, 403);
+  m.settings.now.hosts.push('notes.lan');
+  for (const [host, status] of [
+    ['notes.lan', 200],
+    ['notes.lan:8443', 200],
+    ['mac.example.ts.net:8443', 200],
+    ['notes.lan.evil.example', 403],
+  ])
+    assert.equal(
+      await new Promise((ok) => http.get(m.url, { headers: { host } }, (r) => ok(r.statusCode))),
+      status,
+      host,
+    );
+  assert.equal((await fetch(m.url + '/%00')).status, 400);
+  assert.match((await fetch(m.url)).headers.get('content-security-policy'), /frame-ancestors 'none'/);
   const sw = await (await fetch(m.url + '/sw.js')).text();
   for (const f of ['/app.js', '/sync.js', '/style.css', '/icons/icon-512.png'])
     assert.ok(sw.includes(`"${f}"`), f);
@@ -579,6 +597,30 @@ test('sorting is off until it is turned on, and nothing is read before that', as
   assert.equal((await post({ ai: true })).status, 200);
   await until(() => m.calls.length === 1);
   assert.equal(JSON.parse(await fs.readFile(path.join(m.data, 'settings.json'), 'utf8')).ai, true);
+});
+test('without Claude Code sorting stays off, and a missing command is not tried again', async (t) => {
+  const m = await mac(t, {
+      settings: { ai: null },
+      hasClaude: async () => false,
+      run: () => {
+        throw Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+      },
+    }),
+    a = device(m),
+    n = a.make();
+  a.commit(n);
+  await a.go();
+  const r = await fetch(m.url + '/api/settings', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{"ai":true}',
+  });
+  assert.equal(r.status, 424);
+  assert.equal(m.settings.now.ai, null);
+  await m.settings.set({ ai: true });
+  await m.restart();
+  await until(() => m.store.index.get(n.id).read?.status === 'failed');
+  assert.equal(m.calls.length, 1);
 });
 test('Claude never sees ink that is not committed, also when sorting is turned on later', async (t) => {
   const m = await mac(t, { settings: { ai: false } }),

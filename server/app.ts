@@ -75,11 +75,13 @@ export async function startApp({
   data,
   run,
   reader: options = {},
+  hasClaude = async () => true,
 }: {
   port: number;
   data: string;
   run: (s: SettingsFile) => Run;
   reader?: object;
+  hasClaude?: () => Promise<boolean>;
 }) {
   await fs.mkdir(data, { recursive: true });
   const settings = await openSettings(data),
@@ -106,19 +108,22 @@ export async function startApp({
           'cache-control': 'no-cache',
           'x-content-type-options': 'nosniff',
           'referrer-policy': 'no-referrer',
+          'content-security-policy': "frame-ancestors 'none'", // no other site can show it in a frame
         })
         .end(content);
     const reply = (o: unknown, status = 200) => send(status, JSON.stringify(o), JSON_TYPE);
+    const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     try {
       if (
-        !/^(localhost|127\.0\.0\.1|[\w.-]+\.ts\.net)(:\d+)?$/i.test(req.headers.host ?? '') &&
-        !settings.now.hosts.includes(req.headers.host ?? '')
+        !/^(localhost|127\.0\.0\.1|[\w.-]+\.ts\.net)$/i.test(host) &&
+        !settings.now.hosts.some((h) => [host, req.headers.host].includes(h.toLowerCase()))
       )
         throw new Bad(403, 'Not here');
       const url = new URL(req.url ?? '/', 'http://x'),
         where = decodeURIComponent(url.pathname),
         at = where.split('/').slice(1),
         how = `${req.method} ${at[1] ?? ''}`;
+      if (where.includes('\0')) throw new Bad(400, 'Not an address');
       if (at[0] === 'api') {
         const id = at[2] ?? '';
         if (at[1] === 'notes' && id && !ID.test(id)) throw new Bad(404, 'Not found');
@@ -213,6 +218,7 @@ export async function startApp({
         if (how === 'POST settings') {
           const b = await json(req, 1000);
           if (typeof b.ai !== 'boolean') throw new Bad(400, 'Not a setting');
+          if (b.ai && !(await hasClaude())) throw new Bad(424, 'Claude Code was not found');
           await settings.set({ ai: b.ai });
           poke();
           return reply({ ai: b.ai, subjects: settings.now.subjects });
