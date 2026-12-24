@@ -1,0 +1,10 @@
+{
+  "name": "inkcommit",
+  "version": "0.1.0",
+  "description": "Handwritten notes that work like git: write, commit, see what changed, and let them sort themselves.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node server/index.ts", "test": "node --test" }
+}
