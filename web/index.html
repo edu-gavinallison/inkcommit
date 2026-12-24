@@ -1,44 +1,61 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Inkcommit</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#242629" media="(prefers-color-scheme: dark)">
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icons/icon-512.png">
-<link rel="icon" href="/icons/icon-512.png">
-<link rel="stylesheet" href="/style.css">
-</head>
-<body>
-<div id="library">
-  <div id="shade"></div>
-  <aside id="side" aria-label="Library">
-    <div class="brand"><b>Inkcommit</b><button id="hide" class="ic" aria-label="Hide sidebar"></button></div>
-    <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="q" type="search" placeholder="Search" aria-label="Search notes" autocomplete="off"></label>
-    <nav id="places" class="scroll"></nav>
-    <div class="foot"><button id="sync"></button><button id="prefs" class="ic" aria-label="Settings"></button></div>
-  </aside>
-  <section id="room">
-    <header><button id="show" class="ic" aria-label="Show sidebar"></button><h1 id="title"></h1><div id="views" class="seg" role="group" aria-label="View"></div><button id="new" class="go"></button></header>
-    <main id="main"></main>
-  </section>
-</div>
-<div id="writer" hidden>
-  <div id="bar"></div>
-  <div id="sheet"></div>
-  <output id="where"></output>
-  <div id="quick" role="toolbar" aria-label="Quick settings" hidden></div>
-  <aside id="check" hidden></aside>
-  <div id="commit" hidden></div>
-</div>
-<div id="history" hidden></div>
-<input id="photos" type="file" accept="image/*" multiple hidden>
-<div id="toast" role="status" hidden></div>
-<script type="module" src="/app.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>Inkcommit</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#242629" media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/icon-512.png" />
+    <link rel="icon" href="/icons/icon-512.png" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="library">
+      <div id="shade"></div>
+      <aside id="side" aria-label="Library">
+        <div class="brand">
+          <b>Inkcommit</b><button id="hide" class="ic" aria-label="Hide sidebar"></button>
+        </div>
+        <label class="search"
+          ><svg viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="m16 16 4.5 4.5" /></svg
+          ><input id="q" type="search" placeholder="Search" aria-label="Search notes" autocomplete="off"
+        /></label>
+        <nav id="places" class="scroll"></nav>
+        <div class="foot">
+          <button id="sync"></button><button id="prefs" class="ic" aria-label="Settings"></button>
+        </div>
+      </aside>
+      <section id="room">
+        <header>
+          <button id="show" class="ic" aria-label="Show sidebar"></button>
+          <h1 id="title"></h1>
+          <div id="views" class="seg" role="group" aria-label="View"></div>
+          <button id="new" class="go"></button>
+        </header>
+        <main id="main"></main>
+      </section>
+    </div>
+    <div id="writer" hidden>
+      <div id="bar"></div>
+      <div id="sheet"></div>
+      <output id="where"></output>
+      <div id="quick" role="toolbar" aria-label="Quick settings" hidden></div>
+      <aside id="check" hidden></aside>
+      <div id="commit" hidden></div>
+    </div>
+    <div id="history" hidden></div>
+    <input id="photos" type="file" accept="image/*" multiple hidden />
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/app.js"></script>
+  </body>
 </html>

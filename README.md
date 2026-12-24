@@ -22,8 +22,8 @@ Also: pressure-sensitive pen, highlighter and eraser, shapes that straighten whe
 
 ![History: new ink in green, erased ink in red](docs/history.png)
 
-| Write | Sort |
-| --- | --- |
+| Write                                                    | Sort                                                            |
+| -------------------------------------------------------- | --------------------------------------------------------------- |
 | ![A page with a chart and highlighter](docs/writing.png) | ![Claude's suggested title, subject and tags](docs/sorting.png) |
 
 The notes in the video and pictures are made up.
@@ -56,12 +56,12 @@ Sorting is **off** until you turn it on. When it is on, pictures of the pages yo
 
 ## Where things are
 
-| Path | What |
-| --- | --- |
-| `data/notes` | Every note, its page pictures and some earlier copies |
-| `data/commits` | Commits. Each holds only the ink that is new |
-| `data/images` | Images you add, each kept once |
-| `data/git` | The git repository, one folder per project or subject |
+| Path                 | What                                                             |
+| -------------------- | ---------------------------------------------------------------- |
+| `data/notes`         | Every note, its page pictures and some earlier copies            |
+| `data/commits`       | Commits. Each holds only the ink that is new                     |
+| `data/images`        | Images you add, each kept once                                   |
+| `data/git`           | The git repository, one folder per project or subject            |
 | `data/settings.json` | `ai`, `model`, `git`, `subjects`, `hosts`. Restart after editing |
 
 `data` is ignored by git. Back it up. Deleted notes are removed after 30 days, but stay in the history of `data/git`.

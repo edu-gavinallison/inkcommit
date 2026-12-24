@@ -1,75 +1,166 @@
 // Keeps the devices and the computer the same. A note is always saved on the device first; this only copies it across, and tries
 // again until the computer says it has it. If both sides changed, both versions are kept. No page or screen code here, so it can be tested.
 const HERE = ['rev', 'stamp', 'acked', 'sent', 'read', 'pictured', 'choice', 'touched', 'edit']; // stays on this device
-export const bare = n => Object.fromEntries(Object.entries(n).filter(([k, v]) => !HERE.includes(k) && v !== undefined));
-export const touch = (n, ink = false) => { n.stamp = crypto.randomUUID(); if (ink) n.ink = crypto.randomUUID(); };
-export const dirty = n => !n.acked || n.stamp !== n.acked;
-export const blank = n => n.note.pages.every(p => !p.strokes.length);
-const DAY = 864e5, uid = () => crypto.randomUUID();
+export const bare = (n) =>
+  Object.fromEntries(Object.entries(n).filter(([k, v]) => !HERE.includes(k) && v !== undefined));
+export const touch = (n, ink = false) => {
+  n.stamp = crypto.randomUUID();
+  if (ink) n.ink = crypto.randomUUID();
+};
+export const dirty = (n) => !n.acked || n.stamp !== n.acked;
+export const blank = (n) => n.note.pages.every((p) => !p.strokes.length);
+const DAY = 864e5,
+  uid = () => crypto.randomUUID();
 
 /** list(): all notes now, the open one too. put(notes): save on this device, all or nothing. busy(n): being written on. */
-export function createSync({ list, add, drop, put, busy = () => false, pictures, blob = async () => null, image = async () => null, extras, changed = () => {}, split = () => {}, fetch: get = (...a) => fetch(...a), slow = 25e3 }) {
-  const known = new Map(); let boot = '', since = 0, whole = false, running = null, again = false, timer, fails = 0, state = 'new', asked = 0;
+export function createSync({
+  list,
+  add,
+  drop,
+  put,
+  busy = () => false,
+  pictures,
+  blob = async () => null,
+  image = async () => null,
+  extras,
+  changed = () => {},
+  split = () => {},
+  fetch: get = (...a) => fetch(...a),
+  slow = 25e3,
+}) {
+  const known = new Map();
+  let boot = '',
+    since = 0,
+    whole = false,
+    running = null,
+    again = false,
+    timer,
+    fails = 0,
+    state = 'new',
+    asked = 0;
   async function ask(url, method = 'GET', body, type = 'application/json') {
     const size = body?.size ?? body?.byteLength ?? body?.length ?? 0;
-    const r = await get(url, { method, ...(body === undefined ? {} : { body, headers: { 'content-type': type } }), signal: AbortSignal.timeout(Math.round(slow + size / 50)) }); // big notes get longer
+    const r = await get(url, {
+      method,
+      ...(body === undefined ? {} : { body, headers: { 'content-type': type } }),
+      signal: AbortSignal.timeout(Math.round(slow + size / 50)),
+    }); // big notes get longer
     if (r.status >= 500 && r.status !== 507) throw new Error(`The computer answered ${r.status}`);
     return r;
   }
-  const take = (n, k) => { for (const x of Object.keys(n)) if (!HERE.includes(x)) delete n[x]; Object.assign(n, k.doc, { rev: k.rev, stamp: k.stamp, acked: k.stamp, sent: [] }); delete n.edit; };
+  const take = (n, k) => {
+    for (const x of Object.keys(n)) if (!HERE.includes(x)) delete n[x];
+    Object.assign(n, k.doc, { rev: k.rev, stamp: k.stamp, acked: k.stamp, sent: [] });
+    delete n.edit;
+  };
 
   async function pull() {
-    const r = await ask(`/api/notes?boot=${boot}&since=${since}`); if (!r.ok) throw new Error('No list');
+    const r = await ask(`/api/notes?boot=${boot}&since=${since}`);
+    if (!r.ok) throw new Error('No list');
     const d = await r.json();
     if (d.all) known.clear();
     for (const m of d.notes) known.set(m.id, m);
-    boot = d.boot; since = d.seq; whole = true;
+    boot = d.boot;
+    since = d.seq;
+    whole = true;
     let news = false;
     for (const m of known.values()) {
-      const n = list().find(x => x.id === m.id);
-      if (m.purged) { if (n && !dirty(n) && !busy(n)) { await drop(n); news = true; } continue; }
+      const n = list().find((x) => x.id === m.id);
+      if (m.purged) {
+        if (n && !dirty(n) && !busy(n)) {
+          await drop(n);
+          news = true;
+        }
+        continue;
+      }
       if (!n) {
         if (m.state === 'gone' && Date.now() - m.gone > 30 * DAY) continue;
-        const f = await ask(`/api/notes/${m.id}`); if (!f.ok) continue;
-        const k = await f.json(), fresh = { id: m.id, read: m.read, pictured: m.pictured }; take(fresh, k);
-        if (list().some(x => x.id === m.id)) continue;
-        await put([fresh]); add(fresh); news = true; continue;
+        const f = await ask(`/api/notes/${m.id}`);
+        if (!f.ok) continue;
+        const k = await f.json(),
+          fresh = { id: m.id, read: m.read, pictured: m.pictured };
+        take(fresh, k);
+        if (list().some((x) => x.id === m.id)) continue;
+        await put([fresh]);
+        add(fresh);
+        news = true;
+        continue;
       }
       if (n.rev > m.rev && !dirty(n)) n.acked = null; // the computer went back to an older copy: send ours again
       if (n.rev !== m.rev && !dirty(n) && !busy(n)) {
         const f = await ask(`/api/notes/${m.id}`);
-        if (f.ok) { const k = await f.json(); if (!dirty(n) && !busy(n)) { take(n, k); await put([n]); news = true; } }
+        if (f.ok) {
+          const k = await f.json();
+          if (!dirty(n) && !busy(n)) {
+            take(n, k);
+            await put([n]);
+            news = true;
+          }
+        }
       }
-      if (JSON.stringify(n.read) !== JSON.stringify(m.read) || n.pictured !== m.pictured) { n.read = m.read; n.pictured = m.pictured; await put([n]); news = true; }
+      if (JSON.stringify(n.read) !== JSON.stringify(m.read) || n.pictured !== m.pictured) {
+        n.read = m.read;
+        n.pictured = m.pictured;
+        await put([n]);
+        news = true;
+      }
     }
     for (const n of list()) if (n.rev && !known.has(n.id) && !dirty(n)) n.acked = null; // the computer lost it: send it again
     if (news) changed();
   }
   async function push(n) {
     if (!n.stamp) touch(n);
-    const stamp = n.stamp; n.sent = [...new Set([...(n.sent ?? []), stamp])];
+    const stamp = n.stamp;
+    n.sent = [...new Set([...(n.sent ?? []), stamp])];
     const body = JSON.stringify({ base: n.rev ?? 0, sent: n.sent, stamp, doc: bare(n) });
     await put([n]); // written down before sending, so a lost answer is recognised even after a restart
     const r = await ask(`/api/notes/${n.id}`, 'PUT', body);
-    if (r.ok) { n.rev = (await r.json()).rev; n.acked = stamp; n.sent = n.sent.slice(n.sent.indexOf(stamp) + 1); await put([n]); return true; }
+    if (r.ok) {
+      n.rev = (await r.json()).rev;
+      n.acked = stamp;
+      n.sent = n.sent.slice(n.sent.indexOf(stamp) + 1);
+      await put([n]);
+      return true;
+    }
     if (r.status !== 409) return false;
     // Changed in two places. The computer's version keeps its place; this one becomes a copy beside it. Both are saved in one go.
-    const k = await r.json(), theirs = { id: n.id }; take(theirs, k); // the shared commits stay with both, like two branches
-    n.id = uid(); n.title = `${n.title || 'Untitled'} (other version)`; n.rev = 0; n.acked = null; n.sent = []; delete n.read; delete n.pictured; touch(n, true);
-    await put([theirs, n]); add(theirs); split(n); changed(); again = true;
+    const k = await r.json(),
+      theirs = { id: n.id };
+    take(theirs, k); // the shared commits stay with both, like two branches
+    n.id = uid();
+    n.title = `${n.title || 'Untitled'} (other version)`;
+    n.rev = 0;
+    n.acked = null;
+    n.sent = [];
+    delete n.read;
+    delete n.pictured;
+    touch(n, true);
+    await put([theirs, n]);
+    add(theirs);
+    split(n);
+    changed();
+    again = true;
     return true;
   }
   /** Commits and images never change, so the computer only says which ones it lacks. */
   async function commits(n) {
-    for (const id of known.get(n.id)?.missing ?? []) { const b = await blob(id); if (b && (await ask(`/api/commits/${id}`, 'PUT', JSON.stringify(b))).ok) again = true; }
-    for (const id of known.get(n.id)?.images ?? []) { const p = await image(id); if (p && (await ask(`/api/images/${id}`, 'PUT', p.data, p.type)).ok) again = true; }
+    for (const id of known.get(n.id)?.missing ?? []) {
+      const b = await blob(id);
+      if (b && (await ask(`/api/commits/${id}`, 'PUT', JSON.stringify(b))).ok) again = true;
+    }
+    for (const id of known.get(n.id)?.images ?? []) {
+      const p = await image(id);
+      if (p && (await ask(`/api/images/${id}`, 'PUT', p.data, p.type)).ok) again = true;
+    }
   }
   async function draw(n) {
     if (known.get(n.id)?.pictured === n.ink) return;
-    const ink = n.ink, of = n.note.pages.length;
+    const ink = n.ink,
+      of = n.note.pages.length;
     for (let i = 0; i < of; i++) {
       if (dirty(n) || busy(n) || n.ink !== ink) return;
-      const jpg = await pictures(n, i); if (!jpg) return; // an image on it hasn't arrived here yet
+      const jpg = await pictures(n, i);
+      if (!jpg) return; // an image on it hasn't arrived here yet
       const r = await ask(`/api/notes/${n.id}/pages/${i}?ink=${ink}&of=${of}`, 'PUT', jpg, 'image/jpeg');
       if (!r.ok) return;
     }
@@ -78,29 +169,84 @@ export function createSync({ list, add, drop, put, busy = () => false, pictures,
   async function round() {
     let refused = 0;
     await pull();
-    for (const n of [...list()]) if (dirty(n) && !(blank(n) && !n.rev)) {
-      if (busy(n) && Date.now() - n.when < 1200) { asked = 2500; continue; } // not while the pen is moving
-      if (!await push(n)) refused++;
+    for (const n of [...list()])
+      if (dirty(n) && !(blank(n) && !n.rev)) {
+        if (busy(n) && Date.now() - n.when < 1200) {
+          asked = 2500;
+          continue;
+        } // not while the pen is moving
+        if (!(await push(n))) refused++;
+      }
+    if (extras) {
+      const r = await ask('/api/extras', 'POST', JSON.stringify({ list: extras.all() }));
+      if (r.ok) extras.take((await r.json()).list);
     }
-    if (extras) { const r = await ask('/api/extras', 'POST', JSON.stringify({ list: extras.all() })); if (r.ok) extras.take((await r.json()).list); }
     for (const n of [...list()]) await commits(n);
-    for (const n of [...list()]) if (n.ink && !dirty(n) && !busy(n) && n.state !== 'gone' && !blank(n)) await draw(n);
+    for (const n of [...list()])
+      if (n.ink && !dirty(n) && !busy(n) && n.state !== 'gone' && !blank(n)) await draw(n);
     return refused;
   }
   function run() {
-    clearTimeout(timer); asked = 0;
-    if (running) { again = true; return running; }
-    return running = (async () => {
+    clearTimeout(timer);
+    asked = 0;
+    if (running) {
+      again = true;
+      return running;
+    }
+    return (running = (async () => {
       let next = 30e3;
-      try { let laps = 0, refused; do { again = false; refused = await round(); } while (again && ++laps < 5); fails = 0; state = refused ? 'refused' : 'ok'; }
-      catch (e) { if (!(e instanceof TypeError && /fetch|load|network/i.test(e.message)) && e.name !== "TimeoutError") console.warn("Sync:", e); state = "offline"; next = [4e3, 10e3, 30e3, 60e3][Math.min(fails++, 3)]; }
-      finally { running = null; }
-      if (state === 'ok' && list().some(n => ['sort', 'filed'].includes(n.state) && n.read?.status !== 'failed' && n.read?.ink !== n.ink || n.read?.status === 'reading')) next = 4e3; // Claude is about to answer
+      try {
+        let laps = 0,
+          refused;
+        do {
+          again = false;
+          refused = await round();
+        } while (again && ++laps < 5);
+        fails = 0;
+        state = refused ? 'refused' : 'ok';
+      } catch (e) {
+        if (!(e instanceof TypeError && /fetch|load|network/i.test(e.message)) && e.name !== 'TimeoutError')
+          console.warn('Sync:', e);
+        state = 'offline';
+        next = [4e3, 10e3, 30e3, 60e3][Math.min(fails++, 3)];
+      } finally {
+        running = null;
+      }
+      if (
+        state === 'ok' &&
+        list().some(
+          (n) =>
+            (['sort', 'filed'].includes(n.state) && n.read?.status !== 'failed' && n.read?.ink !== n.ink) ||
+            n.read?.status === 'reading',
+        )
+      )
+        next = 4e3; // Claude is about to answer
       if (asked && state !== 'offline') next = Math.min(next, asked);
-      changed(); clearTimeout(timer); if (!stopped) timer = setTimeout(run, next);
-    })();
+      changed();
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(run, next);
+    })());
   }
   let stopped = false;
-  return { run, soon: (ms = 1500) => { asked = ms; clearTimeout(timer); if (!stopped) timer = setTimeout(run, ms); }, stop: () => { stopped = true; clearTimeout(timer); }, start: () => { stopped = false; return run(); },
-    status: () => ({ state, heard: whole, waiting: list().filter(n => dirty(n) && !(blank(n) && !n.rev)).length }) };
+  return {
+    run,
+    soon: (ms = 1500) => {
+      asked = ms;
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(run, ms);
+    },
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+    start: () => {
+      stopped = false;
+      return run();
+    },
+    status: () => ({
+      state,
+      heard: whole,
+      waiting: list().filter((n) => dirty(n) && !(blank(n) && !n.rev)).length,
+    }),
+  };
 }

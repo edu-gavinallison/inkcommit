@@ -1,5 +1,12 @@
 {
-  "id": "/", "name": "Inkcommit", "short_name": "Inkcommit", "start_url": "/", "scope": "/",
-  "display": "standalone", "orientation": "any", "background_color": "#ffffff", "theme_color": "#ffffff",
+  "id": "/",
+  "name": "Inkcommit",
+  "short_name": "Inkcommit",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [{ "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }]
 }
