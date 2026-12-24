@@ -1,19 +1,6 @@
 // Inkcommit. Every change is saved on this device at once; sync.js copies it to your computer. A commit is a version you can go
 // back to. If sorting is on, Claude reads committed pages there and suggests where they belong.
-import { Ink, newNote, thumb, drawStroke, boxOf } from './ink.js';
-import {
-  INSERTS,
-  CURVES,
-  STEPS,
-  build,
-  asTemplate,
-  fromTemplate,
-  reach,
-  isShape,
-  isPerfect,
-  perfect,
-  withSides,
-} from './objects.js';
+import { Ink, newNote, thumb } from './ink.js';
 import {
   save,
   all,
@@ -26,64 +13,15 @@ import {
   tidyImages,
 } from './store.js';
 import { from as imagesFrom, onPicture, drawable, ready, prepare, place } from './images.js';
-import { changed, record, last, pagesAt } from './commits.js';
+import { changed, record, last } from './commits.js';
 import { showHistory } from './history.js';
 import { createSync, touch, dirty, blank } from './sync.js';
 import { makePdf } from './pdf.js';
-
-const $ = (s) => document.querySelector(s);
-const esc = (s) =>
-  String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const icon = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
-const I = {
-  back: '<path d="M14.5 5 7.5 12l7 7"/>',
-  undo: '<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-4"/>',
-  redo: '<path d="m16 5 4 4-4 4M20 9H10a5 5 0 0 0 0 10h4"/>',
-  pen: '<path d="M4 20l1.2-4.6L16 4.6a1.9 1.9 0 0 1 2.7 0l.7.7a1.9 1.9 0 0 1 0 2.7L8.6 18.8 4 20zM14 6.5l3.5 3.5"/>',
-  marker: '<path d="m9 14 8-9.5 3.5 3L13 17l-4.5.5L9 14zM8.5 17.5 6 20H3.5l3-3.5"/>',
-  eraser:
-    '<path d="m8.5 19-4.6-4.6a1.6 1.6 0 0 1 0-2.3l8.2-8.2a1.6 1.6 0 0 1 2.3 0l5.2 5.2a1.6 1.6 0 0 1 0 2.3L12 19H8.500zM8 8l8 8M12 19h8"/>',
-  blank: '<rect x="5" y="3" width="14" height="18" rx="1"/>',
-  lined: '<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M8 8h8M8 12h8M8 16h8"/>',
-  grid: '<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M5 9h14M5 15h14M9.700 3v18M14.300 3v18"/>',
-  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
-  insert: '<path d="M5 4v15h15M8.500 15l4-5 3 2.500L20 7"/>',
-  add: '<rect x="4" y="3" width="12" height="16" rx="1"/><path d="M18 14v7M14.500 17.500h7"/>',
-  side: '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M9.500 5v14"/>',
-  write:
-    '<path d="M12 5H6.500A2.500 2.500 0 0 0 4 7.500v10A2.500 2.500 0 0 0 6.500 20h10a2.500 2.500 0 0 0 2.500-2.500V12M10 14l.500-3L18 3.500 20.500 6 13 13.500z"/>',
-  notes:
-    '<rect x="8" y="3.500" width="12" height="14" rx="2"/><path d="M16 20.500H6.500a2.500 2.500 0 0 1-2.500-2.500V7"/>',
-  draft: '<circle cx="12" cy="12" r="4"/><path d="M2.500 12H8M16 12h5.500"/>',
-  tray: '<path d="M4 13.500 6.500 5h11l2.500 8.500V18a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 18zM4 13.500h4.500a3.500 3.500 0 0 0 7 0H20"/>',
-  folder:
-    '<path d="M3.500 7A1.500 1.500 0 0 1 5 5.500h4l2 2.500h8A1.500 1.500 0 0 1 20.500 9.500V17a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 17z"/>',
-  box: '<path d="m12 3.500 8 4v9l-8 4-8-4v-9zM4 7.500l8 4 8-4M12 11.500v9"/>',
-  bin: '<path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-  tiles:
-    '<rect x="4" y="4" width="6.500" height="6.500" rx="1.200"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.200"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.200"/><rect x="13.500" y="13.500" width="6.500" height="6.500" rx="1.200"/>',
-  rows: '<path d="M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01"/>',
-  share: '<path d="M12 15V3.500M8 7l4-3.500L16 7M7 11H5.500v9h13v-9H17"/>',
-  photo:
-    '<rect x="3.500" y="5" width="17" height="14" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 17 5-4.500 3 2.500 4-4 4.500 4"/>',
-  x: '<path d="m5 5 14 14M19 5 5 19"/>',
-  gauge: '<path d="M4 18a8.500 8.500 0 1 1 16 0M12 15l4-5"/>',
-};
-const ago = (t) => {
-  const m = Math.round((Date.now() - t) / 6e4);
-  return m < 1
-    ? 'Just now'
-    : m < 60
-      ? `${m} min ago`
-      : m < 1440
-        ? `${Math.round(m / 60)} h ago`
-        : m < 2880
-          ? 'Yesterday'
-          : `${Math.round(m / 1440)} days ago`;
-};
-const count = (n) => `${n} page${n === 1 ? '' : 's'}`;
+import { $, ago, ask, button, count, div, esc, I, icon, menu, toast } from './ui.js';
+import { MARKS, PENS, slider } from './controls.js';
+import { createInserts } from './inserts.js';
+import { createQuick } from './quick.js';
+import { createCheck } from './pencil-check.js';
 
 let items = [],
   tab = 'filed',
@@ -177,36 +115,6 @@ function paper(n, width = 480) {
   }
   return el;
 }
-const button = (html, act, attrs = {}) => {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.innerHTML = html;
-  b.onclick = act;
-  for (const k in attrs) b.setAttribute(k, attrs[k]);
-  return b;
-};
-const div = (cls, ...kids) => {
-  const d = document.createElement('div');
-  d.className = cls;
-  d.append(...kids);
-  return d;
-};
-
-function toast(text, undo) {
-  const el = $('#toast');
-  el.replaceChildren(text);
-  if (undo)
-    el.append(
-      button('Undo', () => {
-        undo();
-        el.hidden = true;
-      }),
-    );
-  el.hidden = false;
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => (el.hidden = true), 5000);
-}
-
 const GONE = '\0gone',
   named = (s) => s.replace(/^project:/, ''),
   slim = matchMedia('(max-width:900px)');
@@ -353,70 +261,6 @@ function card(n) {
 }
 
 /* ---------- options for a note ---------- */
-function menu(from, list, cls = '') {
-  const back = div('back'),
-    box = div(`menu ${cls}`),
-    shut = () => back.remove();
-  back.onpointerdown = (e) => {
-    if (e.target === back) {
-      e.preventDefault();
-      shut();
-    }
-  };
-  for (const it of list)
-    box.append(
-      it instanceof Node
-        ? it
-        : button(
-            it[0],
-            () => {
-              shut();
-              it[1]();
-            },
-            it[2],
-          ),
-    );
-  back.append(box);
-  document.body.append(back);
-  const r = from.getBoundingClientRect(),
-    w = box.offsetWidth,
-    h = box.offsetHeight;
-  box.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.right - w > 12 ? r.right - w : r.left))}px`;
-  box.style.top = `${r.bottom + h + 8 < innerHeight ? r.bottom + 6 : Math.max(12, r.top - h - 6)}px`;
-  return shut;
-}
-/** iPadOS can leave a box selected without showing the keyboard, and then a tap on it does nothing. Letting go of it first makes the
- *  tap count as a new one. After a Pencil tap nothing is selected for you: the Pencil opens Scribble there, a finger the keyboard. */
-let touched = '';
-addEventListener(
-  'pointerdown',
-  (e) => {
-    touched = e.pointerType;
-    const hidden = innerHeight - (visualViewport?.height ?? innerHeight) < 100;
-    if (touched === 'touch' && hidden && e.target === document.activeElement && e.target.matches('input'))
-      e.target.blur();
-  },
-  true,
-);
-function ask(title, value, label, done, optional = false) {
-  const back = div('back dark');
-  back.innerHTML = `<form class="ask"><h1>${esc(title)}</h1><input aria-label="${esc(title)}" autocomplete="off"><div class="end"><button type="button" class="plain">Cancel</button><button class="go">${esc(label)}</button></div></form>`;
-  const input = back.querySelector('input');
-  input.value = value;
-  back.querySelector('.plain').onclick = () => back.remove();
-  back.firstChild.onsubmit = (e) => {
-    e.preventDefault();
-    const v = input.value.trim();
-    if (!v && !optional) return input.focus();
-    back.remove();
-    done(v);
-  };
-  document.body.append(back);
-  if (touched !== 'pen') {
-    input.focus();
-    input.select();
-  }
-}
 /** Built on the spot, so it also works away from your computer, and iPadOS lets the share sheet open. */
 async function sharePdf(n) {
   if (!drawable(n.note.pages) && !(await ready(n.note.pages)))
@@ -878,22 +722,6 @@ function renderSort(list) {
 }
 
 /* ---------- writing ---------- */
-const PENS = [
-    ['Navy', '#16213d'],
-    ['Blue', '#1f5fe0'],
-    ['Cyan', '#14a8dc'],
-    ['Red', '#cf3350'],
-    ['Light red', '#f4778b'],
-    ['Green', '#17805a'],
-    ['Light green', '#3fbe8c'],
-  ],
-  MARKS = [
-    ['Yellow', '#ffe033'],
-    ['Cyan', '#5fd4ff'],
-    ['Pink', '#ff9ac4'],
-  ];
-// Point size in page units, from a hair to a fat marker. The slider is finer at the small end.
-const RANGE = { pen: [0.4, 80], marker: [6, 160], eraser: [4, 200] };
 let ink,
   open = null,
   kind = 'pen',
@@ -901,6 +729,10 @@ let ink,
   size = { pen: 3.2, marker: 32, eraser: 24 },
   savedAt = Promise.resolve(),
   timer;
+
+const { inserts, saveTemplate } = createInserts({ ink: () => ink, extras }),
+  { quick, placeQuick } = createQuick({ ink: () => ink, saveTemplate }),
+  check = createCheck(() => ink);
 
 const store = (...n) =>
   (savedAt = save(...n).catch((e) => {
@@ -1243,6 +1075,7 @@ function bar() {
         if (ink.sel && kind !== 'eraser') ink.edit({ size: v });
       },
       () => (kind === 'eraser' ? '#8b93a1' : ink?.tool.color),
+      () => ink.scale,
     ),
     gap(),
     b(I.insert, 'Insert', (e) => inserts(e.currentTarget)),
@@ -1297,78 +1130,6 @@ function bar() {
   $('#bar').className = onRight() ? 'swap' : '';
   $('#bar').replaceChildren(div('top', div('', back), name, right), main);
 }
-/** Slide from the smallest point to the largest. The dot shows the true size on the page while you slide. */
-function slider(label, tool, get, set, tint) {
-  const [lo, hi] = RANGE[tool],
-    el = div('size'),
-    knob = document.createElement('i'),
-    at = () => Math.log(get() / lo) / Math.log(hi / lo);
-  el.setAttribute('role', 'slider');
-  el.setAttribute('aria-label', label);
-  el.tabIndex = 0;
-  const paint = () => {
-    const p = Math.max(0, Math.min(1, at())),
-      d = 9 + p * 19;
-    knob.style.cssText = `left:${p * 100}%;width:${d}px;height:${d}px`;
-    el.setAttribute('aria-valuenow', get());
-    el.setAttribute('aria-valuemin', lo);
-    el.setAttribute('aria-valuemax', hi);
-  };
-  const put = (p) => {
-    const v = lo * (hi / lo) ** Math.max(0, Math.min(1, p));
-    set(v < 3 ? +v.toFixed(1) : v < 12 ? Math.round(v * 2) / 2 : Math.round(v));
-    paint();
-  };
-  const rail = div('rail', knob);
-  el.append(rail);
-  el.refresh = paint;
-  paint();
-  el.onpointerdown = (e) => {
-    e.preventDefault();
-    const r = rail.getBoundingClientRect(),
-      id = e.pointerId,
-      show = div('dot-show'),
-      dot = document.createElement('i'),
-      n = document.createElement('b');
-    show.append(dot, n);
-    document.body.append(show);
-    const go = (q) => {
-      if (q.pointerId !== id) return;
-      put((q.clientX - r.left) / r.width);
-      const d = Math.max(1, get() * ink.scale * (tool === 'pen' ? 0.9 : 1));
-      dot.style.cssText = `width:${d}px;height:${d}px;background:${tint()}`;
-      n.textContent = get();
-      const w = show.offsetWidth;
-      show.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, r.left + at() * r.width - w / 2))}px`;
-      show.style.top =
-        r.bottom + show.offsetHeight + 24 < innerHeight
-          ? `${r.bottom + 22}px`
-          : `${r.top - show.offsetHeight - 22}px`;
-    };
-    const end = (q) => {
-      if (q.pointerId !== id) return;
-      show.remove();
-      for (const [t, f] of on) removeEventListener(t, f);
-      document.querySelectorAll('.size').forEach((x) => x.refresh?.());
-    };
-    const on = [
-      ['pointermove', go],
-      ['pointerup', end],
-      ['pointercancel', end],
-    ];
-    for (const [t, f] of on) addEventListener(t, f);
-    go(e);
-  };
-  el.onkeydown = (e) => {
-    const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
-    if (d) {
-      e.preventDefault();
-      put(at() + d * 0.04);
-    }
-  };
-  return el;
-}
-
 /* ---------- images ---------- */
 imagesFrom(async (id) => {
   const here = await storedImage(id).catch(() => null);
@@ -1428,449 +1189,6 @@ $('#sheet').addEventListener('drop', (e) => {
   addImages(e.dataTransfer.files);
 });
 
-/* ---------- inserts and templates ---------- */
-const BOOK = '<path d="M7 4h10v16l-5-4-5 4z"/>',
-  DEFAULT = { color: '#16213d', size: 3 },
-  ONDARK = { '#16213d': '#f1f5ff', '#1f5fe0': '#8ab6ff', '#cf3350': '#ff93a6', '#17805a': '#58d6ae' };
-const night = matchMedia('(prefers-color-scheme: dark)');
-const templates = () => extras.all().filter((x) => x.kind === 'template' && !x.gone),
-  saveOne = (t) => extras.put({ ...t, kind: 'template' });
-const KIND = {
-  chart: 'Chart',
-  numbers: 'Number line',
-  matrix: 'Matrix',
-  table: 'Table',
-  network: 'Neural network',
-  checklist: 'Checklist',
-  line: 'Line',
-  ellipse: 'Circle',
-  rect: 'Box',
-  poly: 'Triangle',
-};
-function saveTemplate() {
-  const o = ink.sel.item;
-  ask('Save as template', o.name ?? KIND[o.kind], 'Save', (name) => {
-    if (saveOne(asTemplate(o, name))) toast(`Saved. Find “${name}” under Insert.`);
-  });
-}
-function inserts(from) {
-  let shut;
-  const picture = (o) => {
-    const thick = o.size,
-      b = reach({ ...o, size: 3 }),
-      el = document.createElement('canvas'),
-      c = el.getContext('2d'),
-      w = b[2] - b[0],
-      h = b[3] - b[1],
-      s = Math.min(196 / w, 128 / h, 1.5);
-    el.width = 200;
-    el.height = 132;
-    c.translate(100 - (b[0] + w / 2) * s, 66 - (b[1] + h / 2) * s);
-    c.scale(s, s);
-    drawStroke(c, {
-      ...o,
-      color: (night.matches && ONDARK[o.color]) || o.color,
-      size: Math.max(3.2 / s, Math.min(thick, 20 / s)),
-    });
-    return `<img alt="" src="${el.toDataURL()}">`;
-  };
-  const tile = (o, name, make) =>
-    button(`${picture(o)}<span>${esc(name)}</span>`, () => {
-      shut();
-      ink.insert(make);
-    });
-  const head = (text) => Object.assign(document.createElement('p'), { className: 'dim', textContent: text }),
-    mine = templates();
-  const own = mine.map((t) =>
-    div(
-      'tile',
-      tile(fromTemplate(t, 0, 0), t.name, (x, y) => fromTemplate(t, x, y)),
-      button(
-        icon(I.more),
-        (e) =>
-          menu(e.currentTarget, [
-            [
-              'Rename',
-              () => {
-                shut();
-                ask('Rename template', t.name, 'Rename', (v) => {
-                  saveOne({ ...t, name: v });
-                });
-              },
-            ],
-            [
-              'Delete',
-              () => {
-                shut();
-                saveOne({ ...t, gone: true });
-                toast(`Deleted “${t.name}”`, () => saveOne(t));
-              },
-              { class: 'bad' },
-            ],
-          ]),
-        { class: 'dots', 'aria-label': `Options for ${t.name}` },
-      ),
-    ),
-  );
-  shut = menu(
-    from,
-    [
-      head(
-        mine.length
-          ? 'My templates'
-          : 'To make your own template, pick something on the page and tap the bookmark.',
-      ),
-      ...own,
-      ...(mine.length ? [head('Start fresh')] : []),
-      ...Object.keys(INSERTS).map((name) =>
-        tile(build(name, 0, 0, DEFAULT), name, (x, y) => build(name, x, y, DEFAULT)),
-      ),
-    ],
-    'grid',
-  );
-}
-
-/* ---------- quick settings for the picked shape or graph ---------- */
-const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
-  OPEN = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.500-2"/>',
-  COPY =
-    '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>',
-  BIN = '<path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v5.500M13.500 11v5.500"/>',
-  DASH = '<path d="M3 12h4M10 12h4M17 12h4"/>',
-  FILL =
-    '<circle cx="12" cy="12" r="8"/><path d="M6.500 17.500 17.500 6.500M4.500 13.500l9-9M10.500 19.500l9-9"/>';
-/** − 5 +, with hold to keep going. Built once per bar, it changes its own number so a held button isn't replaced under the finger. */
-function stepper(label, get, change) {
-  const box = div('step'),
-    show = document.createElement('b'),
-    paint = () => {
-      show.textContent = get();
-    };
-  const side = (sign, text) => {
-    const b = button(text, null, { 'aria-label': `${sign > 0 ? 'More' : 'Less'}: ${label}` });
-    let t;
-    const go = () => {
-        change(sign);
-        paint();
-      },
-      stop = () => clearTimeout(t);
-    b.onpointerdown = (e) => {
-      e.preventDefault();
-      go();
-      const again = () => {
-        go();
-        t = setTimeout(again, 110);
-      };
-      t = setTimeout(again, 420);
-    };
-    b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
-    b.onclick = (e) => {
-      if (e.detail === 0) go();
-    }; // keyboard
-    return b;
-  };
-  paint();
-  box.append(label, side(-1, '−'), show, side(1, '+'));
-  return box;
-}
-const between = (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
-  pretty = (v) => String(v).replace('-', '−');
-let quickFor = '';
-function quick(sel, dragging = false) {
-  const el = $('#quick');
-  if (!sel || dragging) {
-    el.hidden = true;
-    if (!sel) quickFor = '';
-    return;
-  }
-  const o = sel.item,
-    now = () => ink.sel.item,
-    val = (k) => now().o[k];
-  // Counting up or down only changes the drawing. The bar is rebuilt when its buttons would differ.
-  const key = JSON.stringify([
-    o.id,
-    o.color,
-    o.locked,
-    o.dash,
-    o.fill,
-    o.kind === 'poly' && isPerfect(o),
-    isShape(o) && o.w === o.h,
-    Object.entries(o.o)
-      .filter(([, v]) => typeof v !== 'number' || o.kind === 'chart')
-      .filter(([k]) => !['nx', 'ny', 'sx', 'sy'].includes(k))
-      .map(([k, v]) => (Array.isArray(v) ? v.length : `${k}${v}`)),
-  ]);
-  el.hidden = false;
-  if (key === quickFor) {
-    el.querySelector('.size')?.refresh();
-    return placeQuick();
-  }
-  quickFor = key;
-  const b = (d, label, act, on) =>
-    button(icon(d), act, {
-      'aria-label': label,
-      class: 'ic',
-      ...(on === undefined ? {} : { 'aria-pressed': on }),
-    });
-  const flag = (label, k) =>
-    button(label, () => ink.setting(k, !val(k)), { class: 'pick', 'aria-pressed': !!o.o[k] });
-  const choose = (label, k, list) =>
-    div(
-      'seg',
-      ...list.map(([v, name]) =>
-        button(name, () => ink.setting(k, v), {
-          'aria-pressed': o.o[k] === v,
-          'aria-label': `${label}: ${name}`,
-        }),
-      ),
-    );
-  const count = (label, k, lo, hi) =>
-    stepper(
-      label,
-      () => pretty(val(k)),
-      (d) => {
-        const v = between(val(k) + d, lo, hi);
-        if (v !== val(k)) ink.setting(k, v);
-      },
-    );
-  const pace = (label, k) =>
-    stepper(
-      label,
-      () => pretty(val(k)),
-      (d) => {
-        const i = STEPS.indexOf(val(k)),
-          v = STEPS[between((i < 0 ? 4 : i) + d, 0, STEPS.length - 1)];
-        if (v !== val(k)) ink.setting(k, v);
-      },
-    );
-  const more =
-    {
-      chart: () => [
-        [
-          count('Across', 'nx', 1, 20),
-          pace('steps of', 'sx'),
-          count('Up', 'ny', 1, 20),
-          pace('steps of', 'sy'),
-        ],
-        [
-          choose('Shows', 'q', [
-            [1, 'Corner'],
-            [2, 'Top half'],
-            [4, 'All four'],
-          ]),
-          flag('Numbers', 'nums'),
-          flag('Grid', 'grid'),
-          button(
-            `${esc(CURVES[o.o.curve][0].split(',')[0])}`,
-            (e) =>
-              menu(
-                e.currentTarget,
-                Object.entries(CURVES).map(([k, [name]]) => [esc(name), () => ink.setting('curve', k)]),
-              ),
-            { class: 'pick', 'aria-label': 'Curve', 'aria-pressed': o.o.curve !== 'none' },
-          ),
-        ],
-      ],
-      numbers: () => [
-        [
-          ['From', 'from'],
-          ['To', 'to'],
-        ]
-          .map(([label, k]) =>
-            stepper(
-              label,
-              () => pretty(val(k)),
-              (d) => {
-                const { from, to, by } = now().o,
-                  v = +(val(k) + d * by).toFixed(4),
-                  n = (k === 'from' ? to - v : v - from) / by;
-                if (n >= 1 && n <= 40.001) ink.setting(k, v);
-              },
-            ),
-          )
-          .concat(pace('Count by', 'by'), flag('Numbers', 'nums')),
-      ],
-      matrix: () => [
-        [count('Rows', 'rows', 1, 10), count('Columns', 'cols', 1, 10)],
-        [
-          choose('Brackets', 'br', [
-            ['square', '[ ]'],
-            ['round', '( )'],
-            ['bars', '| |'],
-          ]),
-          choose('Inside', 'fill', [
-            ['empty', 'Empty'],
-            ['zeros', 'Zeros'],
-            ['identity', 'Identity'],
-          ]),
-        ],
-      ],
-      table: () => [
-        [count('Rows', 'rows', 1, 20), count('Columns', 'cols', 1, 12), flag('Heading line', 'head')],
-      ],
-      network: () => {
-        const size = (i) =>
-          stepper(
-            '',
-            () => val('layers')[i],
-            (d) => {
-              const L = [...val('layers')];
-              L[i] = between(L[i] + d, 1, 16);
-              if (L[i] !== val('layers')[i]) ink.setting('layers', L);
-            },
-          );
-        return [
-          [
-            stepper(
-              'Layers',
-              () => val('layers').length,
-              (d) => {
-                const L = [...val('layers')];
-                if (d > 0 && L.length < 6) L.splice(-1, 0, L.at(-2) ?? 3);
-                else if (d < 0 && L.length > 2) L.splice(-2, 1);
-                else return;
-                ink.setting('layers', L);
-              },
-            ),
-            flag('Links', 'links'),
-          ],
-          [
-            Object.assign(document.createElement('span'), {
-              className: 'hint',
-              textContent: 'Circles in each',
-            }),
-            ...o.o.layers.map((_, i) => size(i)),
-          ],
-        ];
-      },
-      checklist: () => [[count('Boxes', 'n', 1, 16)]],
-      line: () => [
-        [
-          choose('Ends', 'ends', [
-            ['none', 'Line'],
-            ['one', 'Arrow'],
-            ['both', 'Both ends'],
-          ]),
-          ...(o.o.ends === 'one'
-            ? [
-                button(
-                  'Flip',
-                  () => {
-                    const { a, b } = now();
-                    ink.swap({ ...now(), a: b, b: a });
-                  },
-                  { class: 'pick' },
-                ),
-              ]
-            : []),
-        ],
-      ],
-      poly: () => [
-        [
-          stepper(
-            'Sides',
-            () => now().v.length,
-            (d) => {
-              const n = between(now().v.length + d, 3, 10);
-              if (n !== now().v.length) ink.swap(withSides(now(), n), 'sides');
-            },
-          ),
-        ],
-      ],
-    }[o.kind]?.() ?? [];
-  const common = [
-    ...PENS.map(([name, c]) =>
-      button(`<i style="background:${c}"></i>`, () => ink.edit({ color: c }), {
-        class: 'ink',
-        'aria-label': name,
-        'aria-pressed': o.color === c,
-      }),
-    ),
-    b(DASH, 'Dashed', () => ink.edit({ dash: !o.dash }), !!o.dash),
-  ];
-  common.push(
-    slider(
-      'Line size',
-      o.mark ? 'marker' : 'pen',
-      () => now().size,
-      (v) => ink.edit({ size: v }),
-      () => now().color,
-    ),
-  );
-  if (isShape(o) && o.kind !== 'line')
-    common.push(b(FILL, 'Shaded', () => ink.edit({ fill: !o.fill }), !!o.fill));
-  if (isShape(o) && o.kind !== 'line' && !isPerfect(o))
-    common.push(
-      button(
-        { ellipse: 'Make a circle', rect: 'Make a square', poly: 'Equal sides' }[o.kind],
-        () => ink.swap(perfect(now()), 'perfect'),
-        { class: 'pick' },
-      ),
-    );
-  const lock = b(
-    o.locked ? LOCK : OPEN,
-    o.locked ? 'Unlock' : 'Lock in place',
-    () => ink.edit({ locked: !now().locked }),
-    !!o.locked,
-  );
-  if (o.locked) {
-    lock.append('Unlock');
-    lock.classList.add('wide-ic');
-    el.replaceChildren(
-      div(
-        'line',
-        Object.assign(document.createElement('span'), { className: 'hint', textContent: 'Locked in place' }),
-        lock,
-      ),
-    );
-  } else if (o.kind === 'image')
-    el.replaceChildren(
-      div(
-        'line',
-        lock,
-        b(COPY, 'Duplicate', () => ink.duplicate()),
-        b(BIN, 'Delete', () => ink.removePicked()),
-      ),
-    );
-  else
-    el.replaceChildren(
-      ...more.map((r) => div('line', ...r)),
-      div(
-        'line',
-        ...common,
-        Object.assign(document.createElement('span'), { className: 'gap' }),
-        lock,
-        b(BOOK, 'Save as template', saveTemplate),
-        b(COPY, 'Duplicate', () => ink.duplicate()),
-        b(BIN, 'Delete', () => ink.removePicked()),
-      ),
-    );
-  placeQuick();
-}
-/** Above the object, where the writing hand isn't; otherwise below, otherwise at the edge of the page. */
-function placeQuick() {
-  const el = $('#quick');
-  if (el.hidden || !ink?.sel) return;
-  const b = reach(ink.sel.item),
-    s = ink.scale,
-    up = $('#sheet').offsetTop,
-    top = (b[1] + ink.sel.top - ink.sy) * s,
-    bottom = (b[3] + ink.sel.top - ink.sy) * s,
-    mid = ((b[0] + b[2]) / 2 - ink.sx) * s,
-    w = el.offsetWidth,
-    h = el.offsetHeight,
-    room = isShape(ink.sel.item) || ink.sel.item.kind === 'image' ? 62 : 6;
-  const y =
-    top - room - h > 6
-      ? top - room - h
-      : bottom + 62 + h < ink.h - 6
-        ? bottom + 62
-        : top > ink.h - bottom
-          ? 10
-          : ink.h - h - 10;
-  el.style.left = `${Math.round(Math.max(10, Math.min(ink.w - w - 10, mid - w / 2)))}px`;
-  el.style.top = `${Math.round(up + y)}px`;
-}
 function commit() {
   ink.finish();
   flush();
@@ -1904,78 +1222,6 @@ function commit() {
     render();
     toast(n.state === 'sort' ? 'Committed to To sort' : 'Committed');
   };
-}
-
-/* ---------- what the Pencil really sends ---------- */
-let checking;
-function results() {
-  const s = ink.stats,
-    d = [...s.delays].sort((a, b) => a - b),
-    v = /Version\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? '';
-  return {
-    input: s.type || 'nothing yet',
-    safari: v,
-    fullScreen: !!navigator.standalone || matchMedia('(display-mode: standalone)').matches,
-    extraPoints: 'getCoalescedEvents' in PointerEvent.prototype,
-    predicted: 'getPredictedEvents' in PointerEvent.prototype,
-    pointsPerSecond: s.penMs ? Math.round((s.points / s.penMs) * 1000) : 0,
-    pressure: s.pMax ? [+s.pMin.toFixed(2), +s.pMax.toFixed(2)] : null,
-    delayMs: d.length ? +d[d.length >> 1].toFixed(1) : 0,
-    slowestMs: d.length ? +d[Math.floor(d.length * 0.95)].toFixed(1) : 0,
-    repeats: s.repeats,
-    strokes: s.strokes,
-    cutOff: s.cancelled,
-    shapes: s.shapes,
-    palms: s.palms,
-    screen: [innerWidth, innerHeight, devicePixelRatio],
-    touch: navigator.maxTouchPoints,
-  };
-}
-function check() {
-  const el = $('#check');
-  el.hidden = !el.hidden;
-  clearInterval(checking);
-  if (el.hidden) return;
-  const show = () => {
-    if (el.hidden) return clearInterval(checking);
-    const r = results();
-    el.querySelector('dl').innerHTML = [
-      ['Writing with', r.input === 'pen' ? 'Pencil' : r.input],
-      ['Points per second', r.pointsPerSecond || '–'],
-      ['Pressure', r.pressure ? r.pressure.join(' to ') : '–'],
-      ['Delay in the page', r.delayMs ? `${r.delayMs} ms` : '–'],
-      ['Strokes', r.strokes],
-      ['Shapes straightened', r.shapes],
-      ['Strokes cut off', r.cutOff],
-      ['Resting hand ignored', r.palms],
-      ['Full screen', r.fullScreen ? 'Yes' : 'No'],
-      ['Safari', r.safari || '–'],
-    ]
-      .map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`)
-      .join('');
-  };
-  el.innerHTML = '<h2>Pencil check</h2><dl></dl>';
-  el.append(
-    button(
-      'Send to your computer',
-      async () => {
-        try {
-          const r = await fetch('/api/pencil-check', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(results()),
-          });
-          if (!r.ok) throw 0;
-          toast('Sent to your computer');
-        } catch {
-          toast('Couldn’t reach your computer. Check that Tailscale is on.');
-        }
-      },
-      { class: 'go' },
-    ),
-  );
-  show();
-  checking = setInterval(show, 500);
 }
 
 $('#new').innerHTML = `${icon(I.write)}New note`;
@@ -2091,6 +1337,6 @@ render();
 sync.start();
 getSetup().catch(() => {});
 navigator.storage?.persist?.();
-night.addEventListener('change', () => {
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if (open) ink.show(ink.zoom);
 });
