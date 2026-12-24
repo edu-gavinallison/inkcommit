@@ -20,6 +20,8 @@ export function createSync({
   put,
   busy = () => false,
   pictures,
+  version = async () => null,
+  reading = () => true,
   blob = async () => null,
   image = async () => null,
   extras,
@@ -146,7 +148,16 @@ export function createSync({
   async function commits(n) {
     for (const id of known.get(n.id)?.missing ?? []) {
       const b = await blob(id);
-      if (b && (await ask(`/api/commits/${id}`, 'PUT', JSON.stringify(b))).ok) again = true;
+      if (!b) continue;
+      // The pictures go first, but a commit is never held up by them.
+      const old = await version(n, id);
+      for (let i = 0; i < (old?.note.pages.length ?? 0); i++) {
+        const jpg = await pictures(old, i);
+        if (!jpg) break;
+        const at = `/api/commits/${id}/pages/${i}?of=${old.note.pages.length}`;
+        if (!(await ask(at, 'PUT', jpg, 'image/jpeg')).ok) break;
+      }
+      if ((await ask(`/api/commits/${id}`, 'PUT', JSON.stringify(b))).ok) again = true;
     }
     for (const id of known.get(n.id)?.images ?? []) {
       const p = await image(id);
@@ -182,6 +193,7 @@ export function createSync({
       if (r.ok) extras.take((await r.json()).list);
     }
     for (const n of [...list()]) await commits(n);
+    if (again) return refused; // ask first what is still missing
     for (const n of [...list()])
       if (n.ink && !dirty(n) && !busy(n) && n.state !== 'gone' && !blank(n)) await draw(n);
     return refused;
@@ -216,8 +228,10 @@ export function createSync({
         state === 'ok' &&
         list().some(
           (n) =>
-            (['sort', 'filed'].includes(n.state) && n.read?.status !== 'failed' && n.read?.ink !== n.ink) ||
-            n.read?.status === 'reading',
+            reading() &&
+            ['sort', 'filed'].includes(n.state) &&
+            n.commits?.length &&
+            (n.read?.status === 'reading' || n.read?.ink !== n.commits.at(-1).ink),
         )
       )
         next = 4e3; // Claude is about to answer

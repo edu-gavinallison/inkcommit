@@ -1,5 +1,5 @@
-// Claude reads the page pictures: the words on them (for search) and a suggested title, subject and tags. It gets no tools
-// and its answer is only a suggestion. The note is already safe before any of this starts, whatever happens here.
+// Claude reads each note's newest commit, never ink that isn't committed yet: the words on the pages (for search) and a
+// suggested title, subject and tags. It gets no tools and its answer is only a suggestion. The note is already safe before any of this starts, whatever happens here.
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import type { Guess, Reading, Store } from './store.ts';
@@ -162,32 +162,32 @@ export function startReader(
   function due(now: number) {
     let soonest = Infinity;
     for (const [id, e] of store.index) {
-      const ink = e.info.ink;
+      const commit = e.info.commits?.at(-1);
       if (
         e.purged ||
-        !ink ||
-        e.pictured !== ink ||
+        !commit ||
         !['sort', 'filed'].includes(e.info.state) ||
-        (e.read?.ink === ink && e.read.status !== 'reading')
+        (e.read?.ink === commit.ink && e.read.status !== 'reading') ||
+        !store.hasPicturesOf(id, commit)
       )
         continue;
-      if (e.read && e.read.ink !== ink && e.info.commits?.at(-1)?.ink !== ink) continue; // read again when it's committed, not while it's being changed
       const f = fails.get(id),
-        at = f?.ink === ink ? f.next : 0;
-      if (at <= now) return { id, ink, wait: 0 };
+        at = f?.ink === commit.ink ? f.next : 0;
+      if (at <= now) return { id, commit, wait: 0 };
       soonest = Math.min(soonest, at - now);
     }
-    return { id: '', ink: '', wait: soonest };
+    return { id: '', commit: null, wait: soonest };
   }
   async function next() {
     if (busy || stopped || !on()) return;
     clearTimeout(timer);
-    const { id, ink, wait } = due(Date.now());
-    if (!id) {
+    const { id, commit, wait } = due(Date.now());
+    if (!commit) {
       if (wait < Infinity) timer = setTimeout(next, wait + 20);
       return;
     }
     busy = true;
+    const { ink } = commit;
     const old = store.index.get(id)?.read,
       tries = (fails.get(id)?.ink === ink ? fails.get(id)!.n : 0) + 1;
     const say = (r: Partial<Reading>) =>
@@ -203,14 +203,13 @@ export function startReader(
       });
     try {
       await say({});
-      const pages = await store.pictures(id),
+      const pages = await store.picturesOf(id, commit),
         e = store.index.get(id);
       if (!pages?.length || !e) throw new Error('The page pictures are missing');
       const text: string[] = [];
       let guess: Guess | null = null,
         change = '';
       const { info } = e,
-        newest = info.commits?.at(-1),
         earlier = old?.status === 'done' || old?.text ? old!.text.slice(0, 20_000) : '';
       const about = `${info.state === 'filed' ? `It is filed under the subject ${JSON.stringify(info.subject ?? '')}${info.project ? ` and the project ${JSON.stringify(info.project)}` : ''}. Keep that unless it clearly no longer fits.\n` : ''}${earlier ? `Earlier text of this note, for comparison only:\n${JSON.stringify(earlier)}\n` : ''}`;
       for (let i = 0; i < pages.length; i += BATCH) {
@@ -232,7 +231,7 @@ export function startReader(
         status: 'done',
         text: text.join('\n\n'),
         guess,
-        ...(newest?.ink === ink && change && earlier ? { said: { ...old?.said, [newest.id]: change } } : {}),
+        ...(change && earlier ? { said: { ...old?.said, [commit.id]: change } } : {}),
       });
     } catch (err) {
       log(`Reading ${id} failed (try ${tries}): ${(err as Error).message}`);

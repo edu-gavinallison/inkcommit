@@ -13,7 +13,7 @@ import {
   tidyImages,
 } from './store.js';
 import { from as imagesFrom, onPicture, drawable, ready, prepare, place } from './images.js';
-import { changed, record, last } from './commits.js';
+import { changed, record, last, pagesAt } from './commits.js';
 import { showHistory } from './history.js';
 import { createSync, touch, dirty, blank } from './sync.js';
 import { makePdf } from './pdf.js';
@@ -504,7 +504,7 @@ function offer() {
   if (!setup.known || setup.ai !== null) return [];
   const say = Object.assign(document.createElement('p'), {
     textContent:
-      'Let Claude sort your notes? When you commit, pictures of the pages are sent to Anthropic, using the Claude login on your computer. It suggests a title, subject and project. You decide.',
+      'Let Claude sort your notes? Pictures of the pages you commit are sent to Anthropic, using the Claude login on your computer. That includes notes you have already committed. Claude suggests a title, subject and project. You decide.',
   });
   return [
     div(
@@ -781,6 +781,12 @@ const sync = createSync({
         0.9,
       );
     }),
+  version: async (n, id) => {
+    const blobs = await commitsOf(n),
+      pages = pagesAt(n, id, blobs);
+    return pages && { note: { paper: blobs.get(id).paper, pages } };
+  },
+  reading: () => setup.ai === true,
   blob: (id) => storedCommit(id),
   split: (n) => toast(`“${n.title}” was also changed on another device. Both are kept.`),
   changed: () => soften(),

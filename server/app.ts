@@ -48,6 +48,14 @@ const json = async (req: http.IncomingMessage, max: number) => {
     throw new Bad(400, 'Not JSON');
   }
 };
+async function picture(req: http.IncomingMessage, number: string | undefined, url: URL) {
+  const jpg = await body(req, /^image\/jpeg$/, 12 * MB),
+    page = Number(number),
+    of = Number(url.searchParams.get('of'));
+  if (jpg[0] !== 0xff || jpg[1] !== 0xd8 || !Number.isInteger(page) || page < 0 || !Number.isInteger(of))
+    throw new Bad(400, 'Not a page');
+  return { jpg, page, of };
+}
 /** The offline copy is one set of files under one version, so old and new code never mix. */
 async function worker() {
   const files = (await fs.readdir(web, { recursive: true, withFileTypes: true }))
@@ -149,19 +157,9 @@ export async function startApp({
           return reply(r, r.ok ? 200 : 409);
         }
         if (how === 'PUT notes' && at[3] === 'pages') {
-          const jpg = await body(req, /^image\/jpeg$/, 12 * MB),
-            page = Number(at[4]),
-            of = Number(url.searchParams.get('of')),
+          const { jpg, page, of } = await picture(req, at[4], url),
             ink = url.searchParams.get('ink') ?? '';
-          if (
-            jpg[0] !== 0xff ||
-            jpg[1] !== 0xd8 ||
-            !Number.isInteger(page) ||
-            page < 0 ||
-            !Number.isInteger(of) ||
-            !ID.test(ink)
-          )
-            throw new Bad(400, 'Not a page');
+          if (!ID.test(ink)) throw new Bad(400, 'Not a page');
           if (!(await store.picture(id, page, of, ink, jpg)))
             throw new Bad(409, 'The note has changed since');
           poke();
@@ -171,6 +169,12 @@ export async function startApp({
           const c = await store.commit(id);
           if (!c) throw new Bad(404, 'Not found');
           return reply(c);
+        }
+        if (how === 'PUT commits' && at[3] === 'pages') {
+          const { jpg, page, of } = await picture(req, at[4], url);
+          if (!ID.test(id)) throw new Bad(400, 'Not a commit');
+          if (!(await store.commitPicture(id, page, of, jpg))) throw new Bad(409, 'No note has this commit');
+          return reply({ ok: true });
         }
         if (how === 'PUT commits') {
           const b = await json(req, 80 * MB);
@@ -184,6 +188,8 @@ export async function startApp({
           )
             throw new Bad(400, 'Not a commit');
           await store.addCommit(b);
+          if (!mirror) await store.tidyPictures();
+          poke();
           return reply({ ok: true });
         }
         if (how === 'GET images') {

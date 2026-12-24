@@ -96,10 +96,16 @@ export async function openStore(dir: string) {
   const root = path.join(dir, 'notes'),
     saved = path.join(dir, 'commits'),
     shots = path.join(dir, 'images'),
+    drawings = path.join(dir, 'commit-pages'),
     extrasFile = path.join(dir, 'extras.json');
   await fs.mkdir(root, { recursive: true });
   await fs.mkdir(saved, { recursive: true });
   await fs.mkdir(shots, { recursive: true });
+  await fs.mkdir(drawings, { recursive: true });
+  const drawn = new Set<string>(); // commits whose page pictures are all here
+  for (const f of await fs.readdir(drawings))
+    if (ID.test(f)) drawn.add(f);
+    else if (f.endsWith('.part')) await fs.rm(path.join(drawings, f), { recursive: true, force: true });
   const held = new Set(
     (await fs.readdir(saved)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)),
   );
@@ -174,6 +180,17 @@ export async function openStore(dir: string) {
   const bump = (e: Entry) => {
     e.seq = ++seq;
   };
+  const readPages = (folder: string, of: number) =>
+    Promise.all(Array.from({ length: of }, (_, i) => fs.readFile(path.join(folder, `${i + 1}.jpg`))));
+  const current = (id: string) => readJson<{ ink: string; of: number }>(at(id, 'pages.json'));
+  async function setCurrent(id: string, e: Entry, ink: string, of: number) {
+    await writeSafely(at(id, 'pages.json'), JSON.stringify({ ink, of }));
+    for (const f of await fs.readdir(at(id)))
+      if (f.startsWith('pages-') && f !== `pages-${ink}`)
+        await fs.rm(at(id, f), { recursive: true, force: true });
+    e.pictured = ink;
+    bump(e);
+  }
   return {
     boot,
     index,
@@ -228,8 +245,58 @@ export async function openStore(dir: string) {
         if (held.has(b.id)) return;
         await writeSafely(path.join(saved, `${b.id}.json`), JSON.stringify(b));
         held.add(b.id);
-        for (const e of index.values()) if (e.info.commits?.some((c) => c.id === b.id)) bump(e);
+        for (const [id, e] of index) {
+          const c = e.info.commits?.find((c) => c.id === b.id);
+          if (!c) continue;
+          bump(e);
+          // Nothing written since: the note looks like this commit, so its pictures needn't be sent twice.
+          if (drawn.has(c.id) && e.pictured !== c.ink)
+            await locked(id, async () => {
+              const now = index.get(id);
+              if (now?.info.ink !== c.ink || now.info.pages !== c.pages) return;
+              await fs.cp(path.join(drawings, c.id), at(id, `pages-${c.ink}`), { recursive: true });
+              await setCurrent(id, now, c.ink, c.pages);
+            });
+        }
       }),
+    /** Pictures of the pages as they were at a commit. They are sent before the commit itself, and count once all are here. */
+    commitPicture: (id: string, page: number, of: number, jpg: Buffer) =>
+      locked(`commit ${id}`, async () => {
+        const known = [...index.values()].some((e) =>
+          e.info.commits?.some((c) => c.id === id && c.pages === of),
+        );
+        if (!known || page >= of) return false;
+        if (drawn.has(id)) return true;
+        const part = path.join(drawings, `${id}.part`);
+        await fs.mkdir(part, { recursive: true });
+        await writeSafely(path.join(part, `${page + 1}.jpg`), jpg);
+        if ((await fs.readdir(part)).filter((f) => /^\d+\.jpg$/.test(f)).length >= of) {
+          await fs.rename(part, path.join(drawings, id));
+          drawn.add(id);
+        }
+        return true;
+      }),
+    hasPicturesOf: (id: string, c: Commit) => drawn.has(c.id) || index.get(id)?.pictured === c.ink,
+    /** Never anything newer than the commit: ink that isn't committed stays out of it. */
+    picturesOf: async (id: string, c: Commit) => {
+      if (drawn.has(c.id)) return readPages(path.join(drawings, c.id), c.pages);
+      const p = await current(id);
+      return p?.ink === c.ink ? readPages(at(id, `pages-${p.ink}`), p.of) : null;
+    },
+    /** Keeps the pictures of each note's newest commit and of those the git copy still has to write. The rest can go. */
+    tidyPictures: async (copied?: (id: string) => string | undefined) => {
+      const need = new Set<string>();
+      for (const [id, e] of index) {
+        const list = e.info.commits ?? [];
+        const from = copied ? list.findIndex((c) => c.id === copied(id)) + 1 : list.length;
+        for (const c of [...list.slice(from), ...list.slice(-1)]) need.add(c.id);
+      }
+      for (const id of [...drawn])
+        if (!need.has(id)) {
+          drawn.delete(id);
+          await fs.rm(path.join(drawings, id), { recursive: true, force: true });
+        }
+    },
     image: async (id: string) => {
       const f = seen.get(id);
       return f
@@ -255,23 +322,12 @@ export async function openStore(dir: string) {
         await fs.mkdir(folder, { recursive: true });
         await writeSafely(path.join(folder, `${page + 1}.jpg`), jpg);
         const have = (await fs.readdir(folder)).filter((f) => /^\d+\.jpg$/.test(f)).length;
-        if (have >= of) {
-          await writeSafely(at(id, 'pages.json'), JSON.stringify({ ink, of }));
-          for (const f of await fs.readdir(at(id)))
-            if (f.startsWith('pages-') && f !== `pages-${ink}`)
-              await fs.rm(at(id, f), { recursive: true, force: true });
-          e.pictured = ink;
-          bump(e);
-        }
+        if (have >= of) await setCurrent(id, e, ink, of);
         return true;
       }),
     pictures: async (id: string) => {
-      const p = await readJson<{ ink: string; of: number }>(at(id, 'pages.json'));
-      return p
-        ? Promise.all(
-            Array.from({ length: p.of }, (_, i) => fs.readFile(at(id, `pages-${p.ink}`, `${i + 1}.jpg`))),
-          )
-        : null;
+      const p = await current(id);
+      return p ? readPages(at(id, `pages-${p.ink}`), p.of) : null;
     },
     reading: (id: string, read: Reading) =>
       locked(id, async () => {

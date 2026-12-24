@@ -9,7 +9,7 @@ import { startApp } from '../server/app.ts';
 import { parse } from '../server/reader.ts';
 import { createSync, touch, dirty } from '../web/sync.js';
 import { makePdf } from '../web/pdf.js';
-import { record } from '../web/commits.js';
+import { record, pagesAt } from '../web/commits.js';
 import { slug } from '../server/mirror.ts';
 import { execFileSync } from 'node:child_process';
 
@@ -32,7 +32,7 @@ async function mac(t, o = {}) {
       port: 0,
       data,
       run: () => async (p, pages) => {
-        calls.push([p, pages.length]);
+        calls.push([p, pages.length, pages[0].toString('latin1')]);
         return (o.run ?? answer)(p);
       },
       reader: { waits: [0, 5, 5], log: () => {} },
@@ -79,6 +79,7 @@ function device(m, disk = new Map()) {
     splits: 0,
     sent: 0,
     extras: [],
+    pictures: async () => JPG,
   };
   d.save = (...ns) => {
     for (const n of ns) disk.set(n.id, structuredClone(n));
@@ -92,7 +93,11 @@ function device(m, disk = new Map()) {
     },
     put: async (ns) => d.save(...ns),
     busy: (n) => n === d.open,
-    pictures: async () => JPG,
+    pictures: (n, i) => d.pictures(n, i),
+    version: async (n, id) => {
+      const pages = pagesAt(n, id, d.blobs);
+      return pages && { note: { pages } };
+    },
     blob: async (id) => d.blobs.get(id),
     image: async (id) => d.photos?.get(id),
     split: () => d.splits++,
@@ -352,7 +357,8 @@ test('Claude reads a committed note; only a suggestion comes back', async (t) =>
   const m = await mac(t),
     a = device(m),
     draft = a.make(),
-    n = a.make('sort', 'My own title');
+    n = a.make('draft', 'My own title');
+  a.commit(n);
   await a.go();
   await until(() => m.store.index.get(n.id).read?.status === 'done');
   await a.go();
@@ -396,7 +402,8 @@ test('Claude keeps failing: the note is safe, it says so, and trying again works
       },
     }),
     a = device(m),
-    n = a.make('sort');
+    n = a.make();
+  a.commit(n);
   await a.go();
   await until(() => m.store.index.get(n.id).read?.status === 'failed');
   assert.equal(m.calls.length, 3);
@@ -418,7 +425,8 @@ test('a restart while Claude is reading starts that note again', async (t) => {
   let stuck = true;
   const m = await mac(t, { run: () => (stuck ? new Promise(() => {}) : answer()) }),
     a = device(m),
-    n = a.make('sort');
+    n = a.make();
+  a.commit(n);
   await a.go();
   await until(() => m.calls.length === 1);
   stuck = false;
@@ -428,9 +436,10 @@ test('a restart while Claude is reading starts that note again', async (t) => {
 test('long notes are read in parts', async (t) => {
   const m = await mac(t),
     a = device(m),
-    n = a.make('sort');
+    n = a.make();
   for (let i = 0; i < 9; i++) n.note.pages.push({ strokes: [] });
   touch(n, true);
+  a.commit(n);
   await a.go();
   await until(() => m.store.index.get(n.id).read?.status === 'done');
   assert.deepEqual(
@@ -570,6 +579,27 @@ test('sorting is off until it is turned on, and nothing is read before that', as
   assert.equal((await post({ ai: true })).status, 200);
   await until(() => m.calls.length === 1);
   assert.equal(JSON.parse(await fs.readFile(path.join(m.data, 'settings.json'), 'utf8')).ai, true);
+});
+test('Claude never sees ink that is not committed, also when sorting is turned on later', async (t) => {
+  const m = await mac(t, { settings: { ai: false } }),
+    a = device(m),
+    n = a.make(),
+    draft = a.make(),
+    first = a.commit(n);
+  a.pictures = async (x) => Buffer.concat([JPG, Buffer.from(`${x.note.pages[0].strokes.length} strokes`)]);
+  a.write(n, 5);
+  await a.go();
+  assert.equal(m.store.index.get(n.id).pictured, n.ink);
+  await fetch(m.url + '/api/settings', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{"ai":true}',
+  });
+  await until(() => m.store.index.get(n.id).read?.status === 'done');
+  assert.equal(m.store.index.get(n.id).read.ink, first.ink);
+  assert.equal(m.calls.length, 1);
+  assert.match(m.calls[0][2], /1 strokes$/);
+  assert.equal(m.store.index.get(draft.id).read, undefined);
 });
 test('every commit becomes a real git commit; filing moves it; deleting removes it', async (t) => {
   const m = await mac(t, { settings: { ai: false, git: true } }),
