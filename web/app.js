@@ -877,6 +877,11 @@ function openNote(n) {
       placeQuick();
     },
     onSelect: quick,
+    onFinger: () => {
+      if (ink.stats.type || localStorage.getItem('finger-hint')) return;
+      localStorage.setItem('finger-hint', '1');
+      toast('Fingers move the page. Write with a pencil or a mouse.');
+    },
   });
   bar();
   ink.open(n.note);
@@ -1295,6 +1300,26 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('pagehide', pause);
 addEventListener('online', () => sync.run());
+addEventListener('keydown', (e) => {
+  const typing = e.target.matches?.('input'),
+    key = e.key.toLowerCase();
+  if (key === 'escape') {
+    const top = [...document.querySelectorAll('.back')].at(-1);
+    if (top) top.remove();
+    else if (!$('#commit').hidden) $('#commit').hidden = true;
+    else if (open && ink.sel) ink.select(null);
+    return;
+  }
+  if (!open || typing || !$('#commit').hidden || document.querySelector('.back')) return;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === 'z' || key === 'y')) {
+    e.preventDefault();
+    if (key === 'y' || e.shiftKey) ink.redo();
+    else ink.undo();
+  } else if ((key === 'delete' || key === 'backspace') && ink.sel && !ink.sel.item.locked) {
+    e.preventDefault();
+    ink.removePicked();
+  }
+});
 
 /* ---------- a new version of the app ---------- */
 let worker,

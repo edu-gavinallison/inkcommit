@@ -167,8 +167,18 @@ const HOLD_MS = 480,
   MIN_ZOOM = 0.28,
   MAX_ZOOM = 4;
 export class Ink {
-  constructor(host, { onChange = () => {}, onView = () => {}, onSelect = () => {}, onHold = () => {} } = {}) {
+  constructor(
+    host,
+    {
+      onChange = () => {},
+      onView = () => {},
+      onSelect = () => {},
+      onHold = () => {},
+      onFinger = () => {},
+    } = {},
+  ) {
     this.onHold = onHold;
+    this.onFinger = onFinger;
     this.host = host;
     this.onChange = onChange;
     this.onView = onView;
@@ -448,6 +458,7 @@ export class Ink {
         return;
       }
     }
+    const closing = !finger && !!this.sel;
     if (!finger) this.select(null); // the Pencil writes anywhere that isn't a handle
     if (finger) {
       if (this.fingers.size < 2) this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -469,6 +480,7 @@ export class Ink {
       pageIndex,
       top: pageIndex * (PH + GAP),
       start: e.timeStamp,
+      closing,
       gone: [],
       stroke: { ...this.tool, pts: [] },
     };
@@ -855,6 +867,7 @@ export class Ink {
         } else this.tapped = e.timeStamp;
         return;
       }
+      if (g.gap === 0) this.onFinger();
       let fast = g.gap === 0 && e.timeStamp - g.t < 60 ? 16 : 0,
         vx = g.vx * fast,
         vy = g.vy * fast;
@@ -873,6 +886,13 @@ export class Ink {
     }
     if (this.live?.id !== e.pointerId) return;
     this.stats.penMs += e.timeStamp - this.live.start;
+    if (this.live.closing && this.live.stroke.pts?.length === 3) {
+      // a tap beside a picked shape only lets go of it
+      clearTimeout(this.live.timer);
+      this.live = null;
+      this.paintLive();
+      return;
+    }
     this.finish();
   }
 
