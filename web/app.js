@@ -14,6 +14,7 @@ import {
   image as storedImage,
   keepImage,
   tidyImages,
+  versions,
 } from './store.js';
 import { from as imagesFrom, onPicture, drawable, ready, prepare, place } from './images.js';
 import { changed, record, last, pagesAt } from './commits.js';
@@ -872,11 +873,15 @@ function keep(n) {
   store(n).catch(() => {});
   sync.soon(600);
 }
+const RESCUE = `rescue ${crypto.randomUUID()}`; // each tab has its own
 const flush = () => {
   if (timer) {
     clearTimeout(timer);
     timer = null;
-    if (open) store(open).catch(() => {});
+    if (open)
+      store(open)
+        .then(() => localStorage.removeItem(RESCUE))
+        .catch(() => {});
   }
 };
 const everything = () => (open && !items.includes(open) ? [open, ...items] : items);
@@ -920,7 +925,7 @@ const sync = createSync({
 otherTabs({
   split: (n, theirs) => {
     fork(n);
-    items.push(theirs);
+    if (!everything().some((x) => x.id === theirs.id)) items.push(theirs);
     toast(`“${n.title}” was also changed in another tab. Both are kept.`);
     soften(true);
   },
@@ -1446,8 +1451,7 @@ const pause = () => {
   if (!timer) return;
   flush();
   try {
-    localStorage.setItem('rescue', JSON.stringify(open));
-    savedAt.then(() => localStorage.removeItem('rescue')).catch(() => {});
+    localStorage.setItem(RESCUE, JSON.stringify({ ...open, since: versions(open.id) }));
   } catch {
     /* too big: the normal save is under way */
   }
@@ -1511,16 +1515,23 @@ if (navigator.serviceWorker) {
 }
 
 try {
-  const saved = await all(),
-    kept = localStorage.getItem('rescue');
-  if (kept) {
-    const r = JSON.parse(kept),
-      i = saved.findIndex((n) => n.id === r.id);
-    if (!blank(r) && (i < 0 || (saved[i].stamp !== r.stamp && r.when >= saved[i].when))) {
+  const saved = await all();
+  for (const key of Object.keys(localStorage).filter((k) => k.startsWith('rescue'))) {
+    const { since, ...r } = JSON.parse(localStorage.getItem(key)),
+      i = saved.findIndex((n) => n.id === r.id),
+      now = saved[i];
+    // Saved after all, perhaps as a version of its own: that one has the stamp as its id.
+    const safe = blank(r) || now?.stamp === r.stamp || saved.some((n) => n.id === r.stamp);
+    if (!safe && now && since && !since.includes(now.stamp)) {
+      fork(r); // another tab changed it too
       await store(r);
-      i < 0 ? saved.push(r) : (saved[i] = r);
+      saved.push(r);
+      toast(`“${r.title}” was also changed in another tab. Both are kept.`);
+    } else if (!safe && (!now || r.when >= now.when)) {
+      await store(r);
+      now ? (saved[i] = r) : saved.push(r);
     }
-    localStorage.removeItem('rescue');
+    localStorage.removeItem(key);
   }
   const old = saved.filter((n) => n.state === 'gone' && Date.now() - n.gone > 30 * 864e5 && !dirty(n));
   for (const n of old) await remove(n.id);

@@ -256,6 +256,46 @@ test('changed on two devices: both versions are kept, on both', async (t) => {
     assert.equal(new Set(d.items.map((x) => x.id)).size, 2);
   }
 });
+test('two tabs that both find the same clash make one copy, not two', async (t) => {
+  const m = await mac(t),
+    a = device(m),
+    other = device(m),
+    n = a.make('draft', 'Plan');
+  await a.go();
+  await other.go();
+  a.write(n, 2);
+  other.write(other.items[0], 4);
+  await other.go();
+  const b = a.crash(); // a second tab, with the same change
+  let waiting = 0,
+    both;
+  const met = new Promise((ok) => (both = ok));
+  for (const d of [a, b])
+    d.during = async (u, o) => {
+      if (o.method !== 'PUT' || d.met) return;
+      d.met = true;
+      if (++waiting === 2) both();
+      await met; // both hear of the clash before either has saved
+    };
+  await Promise.all([a.go(), b.go()]);
+  await other.go();
+  assert.deepEqual(other.items.map(ink).sort(), [3, 5]);
+  assert.deepEqual([...a.disk.values()].map(ink).sort(), [3, 5]);
+});
+test('a note another tab brings in while it is being saved is listed once', async (t) => {
+  const m = await mac(t),
+    a = device(m),
+    b = device(m);
+  a.make('draft', 'Plan');
+  await a.go();
+  const { save } = b;
+  b.save = (...ns) => {
+    save(...ns);
+    for (const n of ns) if (!b.items.some((x) => x.id === n.id)) b.items.push(structuredClone(n));
+  };
+  await b.go();
+  assert.equal(b.items.length, 1);
+});
 test('the page being written on is never replaced', async (t) => {
   const m = await mac(t),
     a = device(m),

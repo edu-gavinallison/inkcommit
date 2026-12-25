@@ -9,19 +9,23 @@ export const touch = (n, ink = false) => {
 };
 export const dirty = (n) => !n.acked || n.stamp !== n.acked;
 export const blank = (n) => n.note.pages.every((p) => !p.strokes.length);
-/** Changed in two places: this version becomes a note of its own, beside the other one. They share their commits, like two branches. */
+/** Changed in two places: this version becomes a note of its own, beside the other one. They share their commits, like two branches.
+ * Its id and stamp follow from the change itself, so two tabs that both do this make the same note, not two. */
 export function fork(n) {
-  n.id = uid();
+  if (!n.stamp) touch(n);
+  n.id = n.stamp;
   n.title = `${n.title || 'Untitled'} (other version)`;
   n.rev = 0;
   n.acked = null;
   n.sent = [];
   delete n.read;
   delete n.pictured;
-  touch(n, true);
+  n.stamp = n.ink = n.stamp.replace(
+    /^(.{14})(.)/,
+    (_, a, b) => a + ((parseInt(b, 16) + 1) % 16).toString(16),
+  );
 }
-const DAY = 864e5,
-  uid = () => crypto.randomUUID();
+const DAY = 864e5;
 
 /** list(): all notes now, the open one too. put(notes): save on this device, all or nothing. busy(n): being written on. */
 export function createSync({
@@ -42,6 +46,8 @@ export function createSync({
   slow = 25e3,
 }) {
   const known = new Map();
+  /** Another tab may have brought this note in while it was being saved here. */
+  const show = (n) => list().some((x) => x.id === n.id) || add(n);
   let boot = '',
     since = 0,
     whole = false,
@@ -99,7 +105,7 @@ export function createSync({
         take(fresh, k);
         if (list().some((x) => x.id === m.id)) continue;
         await put([fresh]);
-        add(fresh);
+        show(fresh);
         news = true;
         continue;
       }
@@ -142,13 +148,14 @@ export function createSync({
       return true;
     }
     if (r.status !== 409) return false;
+    if (n.id !== id || n.stamp !== stamp) return (again = true); // it changed meanwhile, maybe because another tab sorted this out
     // Changed in two places. The computer's version keeps its place; this one becomes a copy beside it. Both are saved in one go.
     const k = await r.json(),
       theirs = { id: n.id };
     take(theirs, k);
     fork(n);
     await put([theirs, n]);
-    add(theirs);
+    show(theirs);
     split(n);
     changed();
     again = true;

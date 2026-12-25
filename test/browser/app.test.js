@@ -272,6 +272,64 @@ describe('the app', { concurrency: 4 }, () => {
     await b.reload();
     await until(async () => (await (await fetch(url + '/api/notes')).json()).notes.length === 2);
   });
+  test('two tabs closed right after writing: the ink of both is kept', async (t) => {
+    const { p: a, tab, stop } = await open(t);
+    await write(a);
+    await line(a, 300);
+    await back(a);
+    await has(a, '[[1]]');
+    const b = await tab();
+    await stop();
+    await b.bringToFront();
+    await b.locator('#main .paper').first().click();
+    await b.locator('#bar .go').waitFor();
+    await a.bringToFront();
+    await reopen(a);
+    await line(a, 340);
+    await line(a, 380);
+    await back(a);
+    await has(a, '[[3]]');
+    await a.close();
+    await b.bringToFront();
+    await line(b, 420);
+    await b.reload();
+    await has(b, '[[2],[3]]');
+    await b.reload();
+    await b.locator('#main .paper').first().waitFor();
+    assert.equal(await strokes(b), '[[2],[3]]'); // and it stays at two
+  });
+  test('a tab with an older copy of a note keeps both when it changes it', async (t) => {
+    const { p: a, tab, stop } = await open(t);
+    const b = await tab();
+    await stop();
+    const put = (p, title, change) =>
+      p.evaluate(
+        async ([title, change]) => {
+          const { save } = await import('/store.js'),
+            stamp = (n) => `0000000${n}-0000-4000-8000-000000000000`;
+          window.mine ??= {
+            id: stamp(9),
+            state: 'draft',
+            when: 1,
+            note: {
+              paper: 'lined',
+              pages: [{ strokes: [{ tool: 'pen', color: '#000', size: 3, pts: [1, 2, 0.5, 30, 40, 0.5] }] }],
+            },
+          };
+          Object.assign(window.mine, { title, stamp: stamp(change) });
+          await save(window.mine);
+        },
+        [title, change],
+      );
+    await b.evaluate(() => (BroadcastChannel.prototype.postMessage = () => {})); // its news comes too late
+    await put(b, 'new', 2);
+    await put(a, 'old', 1);
+    await put(a, 'changed', 3);
+    const titles = await a.evaluate(async () =>
+      (await (await import('/store.js')).all()).map((n) => n.title),
+    );
+    assert.deepEqual(titles.sort(), ['changed (other version)', 'new']);
+  });
   test('a change saved in one tab is what the other goes on with', async (t) => {
     const { p: a, tab } = await open(t);
     const b = await tab();

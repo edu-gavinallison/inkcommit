@@ -41,6 +41,7 @@ const run = async (mode, f) => {
 }; // iPadOS can drop the connection while the app sleeps
 /** The stamp each note had when this tab last read or wrote it. Another stamp in the database means another tab changed it. */
 const seen = new Map(),
+  going = new Set(), // stamps on their way into the database
   tabs = new BroadcastChannel('notes');
 /** What to do when a note was changed here and in another tab: set by the app, it must turn `n` into a note of its own. */
 let split = () => {};
@@ -52,12 +53,13 @@ const write = (s, n, done) => {
     if (now?.stamp !== seen.get(id) && now?.stamp !== n.stamp) {
       if (seen.has(id) && !mine) return; // the other tab is ahead, and nothing here is lost
       if (now) {
-        done.push([id, now.stamp]);
+        done.push([id, seen.has(id) ? now.stamp : n.stamp]);
         if (!seen.has(id)) return; // another tab already has this note, maybe with newer ink: a change here will keep both
         split(n, now);
       }
     }
     s.put(n);
+    going.add(n.stamp);
     done.push([n.id, n.stamp]);
   };
 };
@@ -73,6 +75,8 @@ export const otherTabs = (o) => {
     for (const id of data) await catchUp(id).catch(() => {});
   };
 };
+/** The versions of a note in the database that this tab knows of. Any other one comes from another tab. */
+export const versions = (id) => [seen.get(id), ...going];
 export const saveCommit = (note, ...blobs) => saveAll([note], blobs);
 export const save = (...notes) => saveAll(notes, []);
 async function saveAll(notes, blobs) {
@@ -82,7 +86,10 @@ async function saveAll(notes, blobs) {
     for (const b of blobs) c.put(b);
     for (const n of notes) write(s, n, done);
   });
-  for (const [id, stamp] of done) seen.set(id, stamp);
+  for (const [id, stamp] of done) {
+    seen.set(id, stamp);
+    going.delete(stamp);
+  }
   tabs.postMessage(done.map(([id]) => id));
 }
 export const all = async () => {
