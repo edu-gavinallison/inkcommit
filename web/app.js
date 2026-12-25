@@ -531,7 +531,9 @@ function renderSearch() {
   $('#main').replaceChildren(
     found.length
       ? grid(found)
-      : empty(`No notes mention “${query}”. Try a word from the page, a title or a tag.`),
+      : empty(
+          `No notes mention “${query}”. Try ${setup.ai ? 'a word from the page, a title or a tag' : 'a title or a subject'}.`,
+        ),
   );
 }
 function renderPlace(live, filed, gone) {
@@ -579,7 +581,7 @@ function moveCard(n) {
       .filter(Boolean)
       .join(', '),
     text = Object.assign(document.createElement('p'), {
-      textContent: `“${nameOf(n)}” has changed. Claude suggests ${to}.`,
+      textContent: `Claude suggests moving “${nameOf(n)}” to ${to}.`,
     });
   return div(
     'move',

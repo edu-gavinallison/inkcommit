@@ -57,7 +57,6 @@ async function picture(req: http.IncomingMessage, number: string | undefined, ur
     throw new Bad(400, 'Not a page');
   return { jpg, page, of };
 }
-/** The offline copy is one set of files under one version, so old and new code never mix. */
 const text = (v: unknown) => v === undefined || typeof v === 'string',
   listOf = (v: unknown, ok: (x: any) => boolean) => Array.isArray(v) && v.every(ok);
 /** What a device sends to save a note. One odd note must not get in the way of the others later. */
@@ -84,6 +83,7 @@ function isSave(b: any, id: string) {
   );
 }
 
+/** The offline copy is one set of files under one version, so old and new code never mix. */
 async function worker() {
   const files = (await fs.readdir(web, { recursive: true, withFileTypes: true }))
     .filter((f) => f.isFile() && TYPES[path.extname(f.name)] && f.name !== 'sw.js')

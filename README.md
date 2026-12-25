@@ -74,11 +74,11 @@ Sorting is **off** until you turn it on. When it is on:
 - Claude gets no tools and only sends back suggestions.
 - When you turn sorting off or delete a note, nothing more of it is sent.
 
-Without sorting you pick the subject yourself. Everything else works except handwriting search and written commit messages.
+Without sorting you pick the subject yourself. Everything else works except tags, handwriting search and written commit messages.
 
 ## How it works
 
-- **Strokes are data.** A page is a list of strokes, each with points and pressure. Every stroke gets a fingerprint of its content. A commit lists the fingerprints on each page and stores only the strokes that earlier commits don't have, which also makes comparing two versions quick.
+- **Strokes are data.** A page is a list of strokes, each with points and pressure. Every stroke gets a fingerprint of its content. A commit lists the fingerprints on each page and stores only the strokes that earlier commits don't have. Two versions are compared the same way: a stroke with the same fingerprint hasn't changed.
 - **The device comes first.** Each change is saved in the browser's IndexedDB, then sent to your computer. Every save has its own id, so a lost answer is recognised and nothing is saved twice.
 - **Conflicts keep both.** If a note changes on two devices at once, you get both versions side by side.
 - **Git is a copy.** The app keeps its own history. `data/git` is written from it, and nothing is read back or pushed anywhere.
