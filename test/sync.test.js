@@ -11,6 +11,7 @@ import { createSync, touch, dirty } from '../web/sync.js';
 import { makePdf } from '../web/pdf.js';
 import { record, pagesAt } from '../web/commits.js';
 import { slug } from '../server/mirror.ts';
+import { claude } from '../server/reader.ts';
 import { execFileSync } from 'node:child_process';
 
 const uid = () => crypto.randomUUID(),
@@ -31,9 +32,9 @@ async function mac(t, o = {}) {
     app = await startApp({
       port: 0,
       data,
-      run: () => async (p, pages) => {
+      run: () => async (p, pages, stop) => {
         calls.push([p, pages.length, pages[0].toString('latin1')]);
-        return (o.run ?? answer)(p);
+        return (o.run ?? answer)(p, stop);
       },
       reader: { waits: [0, 5, 5], log: () => {} },
       hasClaude: o.hasClaude,
@@ -621,6 +622,160 @@ test('without Claude Code sorting stays off, and a missing command is not tried 
   await m.restart();
   await until(() => m.store.index.get(n.id).read?.status === 'failed');
   assert.equal(m.calls.length, 1);
+});
+const setAi = (m, ai) =>
+  fetch(m.url + '/api/settings', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ai }),
+  });
+for (const [how, stop] of [
+  ['turning sorting off', (m) => setAi(m, false)],
+  [
+    'deleting the note',
+    async (m, a, n) => {
+      n.state = 'gone';
+      touch(n);
+      await a.go();
+    },
+  ],
+])
+  test(`${how} stops a long note that is being read`, async (t) => {
+    let answerNow, aborted;
+    const m = await mac(t, {
+        run: (p, signal) =>
+          new Promise((ok) => {
+            signal.addEventListener('abort', () => (aborted = true));
+            answerNow = () => ok(answer());
+          }),
+      }),
+      a = device(m),
+      n = a.make();
+    for (let i = 0; i < 19; i++) n.note.pages.push({ strokes: [] });
+    a.commit(n);
+    await a.go();
+    await until(() => m.calls.length === 1);
+    await stop(m, a, n);
+    assert.ok(aborted, 'the running Claude is told to stop');
+    answerNow();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(m.calls.length, 1, 'no more pages are sent');
+    assert.equal(m.store.index.get(n.id).read, undefined);
+  });
+test('Claude Code that is not signed in says so at once, and one try reads every note that waited', async (t) => {
+  let signedIn = false;
+  const m = await mac(t, {
+      run: () => {
+        if (!signedIn) throw new Error('Not logged in · Please run /login');
+        return answer();
+      },
+    }),
+    a = device(m),
+    n = a.make(),
+    other = a.make();
+  a.commit(n);
+  a.commit(other);
+  const read = (x) => m.store.index.get(x.id).read;
+  await a.go();
+  await until(() => [n, other].every((x) => read(x)?.status === 'failed'));
+  assert.equal(m.calls.length, 2, 'it is not tried again on its own');
+  assert.equal(read(n).why, 'signin');
+  signedIn = true;
+  await fetch(`${m.url}/api/notes/${n.id}/read`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  await until(() => [n, other].every((x) => read(x).status === 'done'));
+  assert.equal(read(n).why, undefined);
+});
+test('API keys are not passed on to Claude', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'notebook-')),
+    bin = path.join(dir, 'claude');
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(
+    bin,
+    `#!${process.execPath}\nconsole.log(JSON.stringify({ type: 'result', result: Object.keys(process.env).join() }))`,
+    { mode: 0o755 },
+  );
+  process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_AUTH_TOKEN = 'made up';
+  t.after(() => {
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_TOKEN;
+  });
+  const seen = await claude(bin)('', [], new AbortController().signal);
+  assert.match(seen, /PATH/);
+  assert.doesNotMatch(seen, /ANTHROPIC_(API_KEY|AUTH_TOKEN)/);
+});
+test('two servers never share a data folder', async (t) => {
+  const m = await mac(t);
+  await assert.rejects(startApp({ port: 0, data: m.data, run: () => answer }), /already running.*Open http/);
+  await m.restart(async () => {
+    // left by a crash: that process is gone
+    await fs.writeFile(path.join(m.data, 'server.lock'), JSON.stringify({ pid: 2 ** 30, url: '' }));
+  });
+  await m.stop();
+  assert.ok(!(await fs.readdir(m.data)).includes('server.lock'));
+  await m.start();
+});
+test('a setting of the wrong kind is named at the start', async (t) => {
+  const m = await mac(t),
+    file = path.join(m.data, 'settings.json');
+  await m.stop();
+  for (const [k, v] of [
+    ['subjects', 'Learning, Ideas'],
+    ['hosts', null],
+    ['git', 'no'],
+    ['model', 5],
+  ]) {
+    await fs.writeFile(file, JSON.stringify({ [k]: v }));
+    await assert.rejects(
+      startApp({ port: 0, data: m.data, run: () => answer }),
+      new RegExp(`"${k}".*must be`),
+    );
+  }
+  await fs.writeFile(file, '{}');
+  await m.start();
+});
+test('a broken note, list or address is refused and never stops the others', async (t) => {
+  const m = await mac(t, { settings: { ai: false } }),
+    send = (method, p, b) =>
+      fetch(m.url + p, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(b),
+      }).then((r) => r.status);
+  for (const bad of [
+    { commits: 5 },
+    { commits: [null] },
+    { commits: [{ id: 'x', pages: 1 }] },
+    { title: {} },
+    { tags: 'a' },
+    { tags: [1] },
+  ]) {
+    const id = uid(),
+      doc = { id, state: 'draft', note: { pages: [{ strokes: [] }] }, ...bad };
+    assert.equal(await send('PUT', `/api/notes/${id}`, { base: 0, sent: [], stamp: uid(), doc }), 400);
+  }
+  assert.equal(await send('PUT', `/api/notes/${uid()}`, null), 400);
+  assert.equal(await send('POST', '/api/settings', null), 400);
+  assert.equal(await send('POST', '/api/extras', null), 400);
+  const long = { key: `project:${'p'.repeat(300)}`, kind: 'project', name: 'p'.repeat(300), when: 1 };
+  assert.equal(await send('POST', '/api/extras', { list: [long] }), 200, 'a long name is not a broken one');
+  const { port } = new URL(m.url);
+  const status = await new Promise((ok) => http.get({ port, path: '//' }, (r) => ok(r.statusCode)));
+  assert.equal(status, 404);
+  assert.equal((await fetch(m.url + '/api/notes')).status, 200);
+});
+test('files a crash left half written are cleared away', async (t) => {
+  const m = await mac(t),
+    a = device(m),
+    n = a.make(),
+    half = path.join(m.data, 'notes', n.id, 'note.json.123.abc4.tmp');
+  await a.go();
+  await m.restart(() => fs.writeFile(half, '{"half'));
+  await assert.rejects(fs.stat(half));
+  assert.equal(m.store.index.size, 1);
 });
 test('Claude never sees ink that is not committed, also when sorting is turned on later', async (t) => {
   const m = await mac(t, { settings: { ai: false } }),

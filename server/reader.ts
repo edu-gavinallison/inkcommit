@@ -16,11 +16,11 @@ tags: 0 to 4 short lowercase tags that would help find it again.`;
 const BATCH = 8,
   WAITS = [0, 60e3, 10 * 60e3];
 
-export type Run = (prompt: string, pages: Buffer[]) => Promise<string>;
-/** Uses the Claude login already on this computer. An API key is never passed on, so this can't run up an API bill. */
+export type Run = (prompt: string, pages: Buffer[], stop: AbortSignal) => Promise<string>;
+/** Uses the Claude login already on this computer. ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN aren't passed on. */
 export const claude =
   (bin: string, model = () => 'sonnet', timeout = 240e3): Run =>
-  (prompt, pages) =>
+  (prompt, pages, stop) =>
     new Promise((ok, no) => {
       const { ANTHROPIC_API_KEY: _a, ANTHROPIC_AUTH_TOKEN: _b, ...env } = process.env;
       const child = spawn(
@@ -53,6 +53,7 @@ export const claude =
         child.kill('SIGKILL');
         no(new Error('Claude took too long'));
       }, timeout);
+      stop.addEventListener('abort', () => child.kill('SIGKILL'), { once: true });
       child.stdout.on('data', (d) => {
         out += d;
       });
@@ -125,6 +126,13 @@ export function parse(answer: string): { text: string; guess: Guess; change: str
   };
 }
 
+const reason = (e: Error): Reading['why'] =>
+  (e as NodeJS.ErrnoException).code === 'ENOENT'
+    ? 'missing'
+    : /\/login|not logged in/i.test(e.message)
+      ? 'signin'
+      : 'other';
+
 /** Finds the next note to read by looking at what's stored, so nothing is forgotten after a restart. One at a time. */
 export function startReader(
   store: Store,
@@ -139,7 +147,8 @@ export function startReader(
 ) {
   let busy = false,
     stopped = false,
-    timer: NodeJS.Timeout | undefined;
+    timer: NodeJS.Timeout | undefined,
+    now: { id: string; stop: AbortController } | undefined; // the note being read
   const fails = new Map<string, { ink: string; n: number; next: number }>();
   const subjects = () =>
     [
@@ -162,14 +171,17 @@ export function startReader(
         ...[...store.index.values()].filter((e) => e.info.state === 'filed').map((e) => e.info.project ?? ''),
       ]),
     ].filter(Boolean);
+  const wanted = (id: string) => {
+    const e = store.index.get(id);
+    return on() && !!e && !e.purged && ['sort', 'filed'].includes(e.info.state);
+  };
   function due(now: number) {
     let soonest = Infinity;
     for (const [id, e] of store.index) {
       const commit = e.info.commits?.at(-1);
       if (
-        e.purged ||
         !commit ||
-        !['sort', 'filed'].includes(e.info.state) ||
+        !wanted(id) ||
         (e.read?.ink === commit.ink && e.read.status !== 'reading') ||
         !store.hasPicturesOf(id, commit)
       )
@@ -190,7 +202,9 @@ export function startReader(
       return;
     }
     busy = true;
-    const { ink } = commit;
+    const { ink } = commit,
+      stop = new AbortController();
+    now = { id, stop };
     const old = store.index.get(id)?.read,
       tries = (fails.get(id)?.ink === ink ? fails.get(id)!.n : 0) + 1;
     const say = (r: Partial<Reading>) =>
@@ -200,6 +214,7 @@ export function startReader(
         text: old?.text ?? '',
         guess: old?.guess ?? null,
         said: old?.said,
+        ...(tries > 1 && r.status !== 'done' ? { why: old?.why } : {}),
         tries,
         at: Date.now(),
         ...r,
@@ -216,10 +231,12 @@ export function startReader(
         earlier = old?.status === 'done' || old?.text ? old!.text.slice(0, 20_000) : '';
       const about = `${info.state === 'filed' ? `It is filed under the subject ${JSON.stringify(info.subject ?? '')}${info.project ? ` and the project ${JSON.stringify(info.project)}` : ''}. Keep that unless it clearly no longer fits.\n` : ''}${earlier ? `Earlier text of this note, for comparison only:\n${JSON.stringify(earlier)}\n` : ''}`;
       for (let i = 0; i < pages.length; i += BATCH) {
+        stop.signal.throwIfAborted();
         const r = parse(
           await run(
             `Subjects in use: ${subjects().join(', ')}.\nProjects: ${projects().join(', ') || 'none'}.\n${about}${e.info.title || e.info.about ? `The writer calls this note: ${JSON.stringify([e.info.title, e.info.about].filter(Boolean).join('. '))}.\n` : ''}Pages ${i + 1} to ${Math.min(pages.length, i + BATCH)} of ${pages.length}.`,
             pages.slice(i, i + BATCH),
+            stop.signal,
           ),
         );
         text.push(r.text);
@@ -229,6 +246,7 @@ export function startReader(
         };
         change ||= r.change;
       }
+      stop.signal.throwIfAborted();
       fails.delete(id);
       await say({
         status: 'done',
@@ -237,31 +255,43 @@ export function startReader(
         ...(change && earlier ? { said: { ...old?.said, [commit.id]: change } } : {}),
       });
     } catch (err) {
+      if (stop.signal.aborted) {
+        fails.delete(id);
+        await store.reading(id, old).catch(() => {}); // as if it never began
+        return;
+      }
+      const why = reason(err as Error);
       log(`Reading ${id} failed (try ${tries}): ${(err as Error).message}`);
       fails.set(id, { ink, n: tries, next: Date.now() + (waits[tries] ?? 0) });
-      const gone = (err as NodeJS.ErrnoException).code === 'ENOENT'; // no claude command: trying again won't help
-      if (gone || tries >= waits.length) {
-        fails.delete(id);
-        await say({ status: 'failed' }).catch(() => {});
-      }
+      const over = why !== 'other' || tries >= waits.length; // without Claude Code or its login, trying again won't help
+      if (over) fails.delete(id);
+      await say({ status: over ? 'failed' : 'reading', why }).catch(() => {});
     } finally {
+      now = undefined;
       busy = false;
       done();
       if (!stopped) timer = setTimeout(next, 10);
     }
   }
   void next();
+  /** Something changed. Sorting may be off now, or the note being read deleted: then nothing more of it is sent. */
+  const poke = () => {
+    if (now && !wanted(now.id)) now.stop.abort();
+    return next();
+  };
   return {
-    poke: next,
+    poke,
     stop: () => {
       stopped = true;
       clearTimeout(timer);
     },
-    again: async (id: string) => {
-      const e = store.index.get(id);
-      if (!e?.read || e.read.status !== 'failed') return;
-      fails.delete(id);
-      await store.reading(id, { ...e.read, status: 'reading' });
+    /** Try a note again, and with it every note that failed for a reason that is now likely solved. */
+    again: async (id?: string) => {
+      for (const [k, e] of store.index)
+        if (e.read?.status === 'failed' && (k === id || ['signin', 'missing'].includes(e.read.why ?? ''))) {
+          fails.delete(k);
+          await store.reading(k, { ...e.read, status: 'reading', why: undefined });
+        }
       void next();
     },
   };

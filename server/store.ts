@@ -22,6 +22,8 @@ export type Reading = {
   tries: number;
   at: number;
   said?: Record<string, string>;
+  /** What went wrong: Claude Code isn't signed in, isn't installed, or something else that may pass. */
+  why?: 'signin' | 'missing' | 'other';
 };
 export type Doc = {
   id: string;
@@ -104,6 +106,10 @@ export async function openStore(dir: string) {
   await fs.mkdir(saved, { recursive: true });
   await fs.mkdir(shots, { recursive: true });
   await fs.mkdir(drawings, { recursive: true });
+  // Half-written files that a crash left behind. The good copy is beside them.
+  for (const f of await fs.readdir(dir, { recursive: true, withFileTypes: true }))
+    if (f.isFile() && /\.\d+\.[a-z0-9]+\.tmp$/.test(f.name))
+      await fs.rm(path.join(f.parentPath, f.name), { force: true });
   const drawn = new Set<string>(); // commits whose page pictures are all here
   for (const f of await fs.readdir(drawings))
     if (ID.test(f)) drawn.add(f);
@@ -158,7 +164,8 @@ export async function openStore(dir: string) {
       });
     else if (await readJson(at(id, 'purged.json')))
       index.set(id, { rev: 0, stamp: '', info: { id, state: 'gone', pages: 0 }, purged: true, seq: ++seq });
-    else console.error(`Note ${id} could not be read. Its files are untouched.`);
+    else if (await fs.stat(at(id, 'note.json')).catch(() => null))
+      console.error(`Note ${id} could not be read. Its files are untouched.`);
   }
 
   const missing = (e: Entry) => {
@@ -338,11 +345,12 @@ export async function openStore(dir: string) {
       const p = await current(id);
       return p ? readPages(at(id, `pages-${p.ink}`), p.of) : null;
     },
-    reading: (id: string, read: Reading) =>
+    reading: (id: string, read: Reading | undefined) =>
       locked(id, async () => {
         const e = index.get(id);
         if (!e || e.purged) return;
-        if (read.status !== 'reading') await writeSafely(at(id, 'reading.json'), JSON.stringify(read));
+        if (read && read.status !== 'reading')
+          await writeSafely(at(id, 'reading.json'), JSON.stringify(read));
         e.read = read;
         bump(e);
       }),
@@ -378,6 +386,8 @@ export async function openStore(dir: string) {
               if (!others.has(c.id)) {
                 await fs.rm(path.join(saved, `${c.id}.json`), { force: true });
                 held.delete(c.id);
+                drawn.delete(c.id);
+                await fs.rm(path.join(drawings, c.id), { recursive: true, force: true });
               }
             const kept = new Set(
               [...index].filter(([x]) => x !== id).flatMap(([, x]) => x.info.images ?? []),
