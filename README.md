@@ -15,12 +15,12 @@ Handwritten notes that work like git. Write with a pencil, commit, and one tap f
 
 - **Commit ink.** Commit a note as often as you like. Every version is kept, and you can go back to any of them.
 - **See what changed.** New ink is green, erased ink is red. Press Play to watch a note grow.
-- **Filed with one tap.** After a commit, Claude can suggest a title, subject, project and tags, write the commit message, and suggest a new home when a note has changed. Nothing is filed, moved or renamed until you accept.
+- **Filed with one tap.** After a commit, Claude can suggest a title, subject, project and tags, write the message for your newest commit, and suggest a new home when a note has changed. Nothing is filed, moved or renamed until you accept. Until then, a note without a title shows Claude's suggestion.
 - **A real git repository.** Every commit you sync also becomes a commit in `data/git`, with page pictures and text, so you can use `git log` on your handwriting.
 - **Yours.** Notes save on your device first, work offline, and sync to your own computer. No account.
 - **Images.** Add photos and screenshots, then write and highlight on top of them.
 
-Also: pressure-sensitive pen, highlighter and eraser, shapes that straighten when you hold, charts, matrices, neural networks, your own templates, handwriting search and PDF sharing.
+Also: a pressure-sensitive pen, highlighter, eraser, shapes that straighten when you hold, charts, matrices, neural networks, your own templates and PDF sharing. With sorting on, you can search your handwriting.
 
 ![History: new ink in green, erased ink in red](docs/history.png)
 
@@ -40,9 +40,9 @@ cd inkcommit
 npm start
 ```
 
-Open http://localhost:4340. If that port is taken, use another one: `PORT=4341 npm start`.
+Open http://localhost:4340. If another program uses that port, pick a different one: `PORT=4341 npm start`. Only one Inkcommit can use a data folder at a time.
 
-Write with a pencil that your tablet supports, or with a mouse. Fingers only move and zoom the page.
+Write with a pencil that your tablet supports, or with a mouse. Fingers don't write: they move and zoom the page, and move or resize an object you picked. To pick one, tap it with a finger, or press and hold on its line.
 
 ### On a tablet
 
@@ -72,6 +72,7 @@ Sorting is **off** until you turn it on. When it is on:
 - The note's title and description, the text Claude read in it earlier, and your subject and project names go along.
 - Ink you haven't committed is never sent.
 - Claude gets no tools and only sends back suggestions.
+- When you turn sorting off or delete a note, nothing more of it is sent.
 
 Without sorting you pick the subject yourself. Everything else works except handwriting search and written commit messages.
 
@@ -84,14 +85,15 @@ Without sorting you pick the subject yourself. Everything else works except hand
 
 ## Where things are
 
-| Path                 | What                                                   |
-| -------------------- | ------------------------------------------------------ |
-| `data/notes`         | Every note, its page pictures and some earlier copies  |
-| `data/commits`       | Commits. Each holds only the ink that is new           |
-| `data/commit-pages`  | Page pictures of commits, until they are in `data/git` |
-| `data/images`        | Images you add, each kept once                         |
-| `data/git`           | The git repository, one folder per project or subject  |
-| `data/settings.json` | Settings, listed below                                 |
+| Path                 | What                                                                              |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `data/notes`         | Every note, its page pictures and some earlier copies                             |
+| `data/commits`       | Commits. Each holds only the ink that is new                                      |
+| `data/commit-pages`  | Page pictures of each newest commit, and of commits that aren't in `data/git` yet |
+| `data/images`        | Images you add. Copies of a note share them                                       |
+| `data/extras.json`   | Your subjects, projects and templates                                             |
+| `data/git`           | The git repository, one folder per project or subject                             |
+| `data/settings.json` | Settings, listed below                                                            |
 
 | Setting    | What it does                                                          |
 | ---------- | --------------------------------------------------------------------- |
@@ -103,18 +105,41 @@ Without sorting you pick the subject yourself. Everything else works except hand
 
 Restart Inkcommit after editing the file.
 
+`data` also holds a few small files the server keeps for itself: `mirror.json` (what is in `data/git` already), `server.lock` (which server is using the folder) and, if you use the pencil check, `pencil-check.jsonl`.
+
 `data` is ignored by git. Back it up. Deleted notes are removed after 30 days, but stay in the history of `data/git`.
 
-Filing and renaming a note add a commit to `data/git` too. A duplicated note doesn't get its older commits written again.
+Filing and renaming a note add a commit to `data/git` too. A duplicated note doesn't get its older commits written again. A commit whose page pictures never reached your computer, such as over a very slow connection, is named in the next one instead. If the server reports `index.lock`, a `git` command was cut off: remove `data/git/.git/index.lock` once no `git` is running there, and the copy catches up.
 
 ## Development
 
-`npm start` and `npm test` need nothing installed. To check formatting and types as well:
+`npm start` and `npm test` need nothing installed. To check formatting, the server's types and the app in a browser as well, you need Google Chrome:
 
 ```bash
 npm install
 npm run check
 ```
+
+Use a data folder of its own while you work on the code, so your notes stay out of it:
+
+```bash
+INKCOMMIT_DATA=/tmp/inkcommit-dev PORT=4341 npm start
+```
+
+`CLAUDE_BIN` sets another `claude` command, such as a script that gives a fixed answer. After you change a file in `web`, go back to the library and reload. The page starts once with the old version, then loads the new one by itself.
+
+| File                               | What                                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| `server/app.ts`                    | The addresses the app talks to                                                |
+| `server/store.ts`                  | Notes, commits and images on disk                                             |
+| `server/reader.ts`                 | Sending pages to Claude                                                       |
+| `server/mirror.ts`                 | The copy in `data/git`                                                        |
+| `web/app.js`                       | The library, sorting and the writing screen                                   |
+| `web/ink.js`                       | Drawing, zoom, picking and undo                                               |
+| `web/objects.js`, `web/shapes.js`  | Charts, tables and shapes, and recognising drawn ones                         |
+| `web/commits.js`, `web/history.js` | Commits, comparing versions, and the history screen                           |
+| `web/sync.js`, `web/store.js`      | Sending changes to the computer, and saving on the device                     |
+| `test`                             | Tests for the server, sync and drawing. `test/browser` runs the app in Chrome |
 
 ## How this was built
 
