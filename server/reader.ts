@@ -16,11 +16,11 @@ tags: 0 to 4 short lowercase tags that would help find it again.`;
 const BATCH = 8,
   WAITS = [0, 60e3, 10 * 60e3];
 
-export type Run = (prompt: string, pages: Buffer[], stop: AbortSignal) => Promise<string>;
+export type Run = (prompt: string, pages: Buffer[], stop: AbortSignal, system?: string) => Promise<string>;
 /** Uses the Claude login already on this computer. ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN aren't passed on. */
 export const claude =
   (bin: string, model = () => 'sonnet', timeout = 240e3): Run =>
-  (prompt, pages, stop) =>
+  (prompt, pages, stop, system = SYSTEM) =>
     new Promise((ok, no) => {
       const { ANTHROPIC_API_KEY: _a, ANTHROPIC_AUTH_TOKEN: _b, ...env } = process.env;
       const child = spawn(
@@ -43,7 +43,7 @@ export const claude =
           '--permission-mode',
           'dontAsk',
           '--system-prompt',
-          SYSTEM,
+          system,
         ],
         { cwd: os.tmpdir(), env },
       );
@@ -53,6 +53,7 @@ export const claude =
         child.kill('SIGKILL');
         no(new Error('Claude took too long'));
       }, timeout);
+      if (stop.aborted) child.kill('SIGKILL');
       stop.addEventListener('abort', () => child.kill('SIGKILL'), { once: true });
       child.stdout.on('data', (d) => {
         out += d;
@@ -126,7 +127,7 @@ export function parse(answer: string): { text: string; guess: Guess; change: str
   };
 }
 
-const reason = (e: Error): Reading['why'] =>
+export const reason = (e: Error): Reading['why'] =>
   (e as NodeJS.ErrnoException).code === 'ENOENT'
     ? 'missing'
     : /\/login|not logged in/i.test(e.message)

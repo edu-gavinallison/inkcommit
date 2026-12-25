@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { ID, openStore, type Extra } from './store.ts';
 import { startReader, type Run } from './reader.ts';
 import { startMirror } from './mirror.ts';
+import { askClaude, isAsk } from './ask.ts';
 import { openSettings, type SettingsFile } from './settings.ts';
 import { lockData } from './lock.ts';
 import { makePdf } from '../web/pdf.js';
@@ -102,12 +103,14 @@ export async function startApp({
   data,
   run,
   reader: options = {},
+  askLimit = 90e3,
   hasClaude = async () => true,
 }: {
   port: number;
   data: string;
   run: (s: SettingsFile) => Run;
   reader?: object;
+  askLimit?: number;
   hasClaude?: () => Promise<boolean>;
 }) {
   await fs.mkdir(data, { recursive: true });
@@ -124,16 +127,18 @@ export async function startApp({
       store = await openStore(data),
       ai = () => settings.now.ai === true;
     const mirror = settings.now.git ? await startMirror(store, data, { ai }) : null;
-    const reader = startReader(store, run(settings), {
-      defaults: () => settings.now.subjects,
-      on: ai,
-      done: () => mirror?.poke(),
-      ...options,
-    });
+    const claude = run(settings),
+      reader = startReader(store, claude, {
+        defaults: () => settings.now.subjects,
+        on: ai,
+        done: () => mirror?.poke(),
+        ...options,
+      });
     const poke = () => {
       void reader.poke();
       mirror?.poke();
     };
+    let asking = false; // one request at a time, so a slow one can't pile up
     await store.purge();
     const daily = setInterval(() => store.purge().catch(console.error), 864e5 / 4);
     const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -250,6 +255,21 @@ export async function startApp({
             if (b.ai) await reader.again(); // it may be signed in by now
             poke();
             return reply({ ai: b.ai, subjects: settings.now.subjects });
+          }
+          // Only when someone taps Send: what they circled and what they wrote, whether sorting is on or not. Nothing is kept here.
+          if (how === 'POST ask' && !id) {
+            const b = await json(req, 6 * MB);
+            if (!isAsk(b)) throw new Bad(400, 'Not a request');
+            if (asking) return reply({ why: 'busy' }, 429);
+            asking = true;
+            const gone = new AbortController();
+            res.once('close', () => gone.abort()); // the person cancelled or left
+            try {
+              const r = await askClaude(claude, b, askLimit, gone.signal);
+              return reply(r, r.answer ? 200 : 502);
+            } finally {
+              asking = false;
+            }
           }
           if (how === 'POST notes' && at[3] === 'read') {
             await json(req, 1000);
