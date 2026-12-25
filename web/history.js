@@ -257,7 +257,7 @@ export function showHistory(
         },
         { class: `commit${v.now ? ' now' : ''}`, 'data-i': i },
       );
-    b.innerHTML = `<b>${esc(v.now ? 'Not committed yet' : message(n, v, i))}</b><span class="dim">${ago(v.at)}${v.added || v.removed ? ` <i class="plus">+${v.added}</i>${v.removed ? ` <i class="minus">−${v.removed}</i>` : ''}` : ''}</span>`;
+    b.innerHTML = `<b>${esc(v.now ? 'Not committed yet' : message(n, v, i))}</b><span class="dim">${ago(v.at)}${v.added || v.removed ? ` <i class="plus">+${v.added}</i>${v.removed ? ` <i class="minus">−${v.removed}</i>` : ''} ${v.added + v.removed === 1 ? 'stroke' : 'strokes'}` : ''}</span>`;
     rail.append(b);
   }
   const near = related(n);

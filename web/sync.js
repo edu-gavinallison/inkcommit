@@ -9,6 +9,17 @@ export const touch = (n, ink = false) => {
 };
 export const dirty = (n) => !n.acked || n.stamp !== n.acked;
 export const blank = (n) => n.note.pages.every((p) => !p.strokes.length);
+/** Changed in two places: this version becomes a note of its own, beside the other one. They share their commits, like two branches. */
+export function fork(n) {
+  n.id = uid();
+  n.title = `${n.title || 'Untitled'} (other version)`;
+  n.rev = 0;
+  n.acked = null;
+  n.sent = [];
+  delete n.read;
+  delete n.pictured;
+  touch(n, true);
+}
 const DAY = 864e5,
   uid = () => crypto.randomUUID();
 
@@ -48,6 +59,10 @@ export function createSync({
       signal: AbortSignal.timeout(Math.round(slow + size / 8)),
     }); // big things get longer: enough for about 8 KB a second
     if (r.status >= 500 && r.status !== 507) throw new Error(`The computer answered ${r.status}`);
+    if (state === 'offline') {
+      state = 'new'; // it answers again: say so now, not after everything is sent
+      changed();
+    }
     return r;
   }
   const take = (n, k) => {
@@ -112,10 +127,11 @@ export function createSync({
   }
   async function push(n) {
     if (!n.stamp) touch(n);
-    const stamp = n.stamp;
+    const { id, stamp } = n;
     n.sent = [...new Set([...(n.sent ?? []), stamp])];
     const body = JSON.stringify({ base: n.rev ?? 0, sent: n.sent, stamp, doc: bare(n) });
     await put([n]); // written down before sending, so a lost answer is recognised even after a restart
+    if (n.id !== id) return (again = true); // it was also changed in another tab, and is a note of its own now
     const r = await ask(`/api/notes/${n.id}`, 'PUT', body);
     if (r.ok) {
       n.rev = (await r.json()).rev;
@@ -129,15 +145,8 @@ export function createSync({
     // Changed in two places. The computer's version keeps its place; this one becomes a copy beside it. Both are saved in one go.
     const k = await r.json(),
       theirs = { id: n.id };
-    take(theirs, k); // the shared commits stay with both, like two branches
-    n.id = uid();
-    n.title = `${n.title || 'Untitled'} (other version)`;
-    n.rev = 0;
-    n.acked = null;
-    n.sent = [];
-    delete n.read;
-    delete n.pictured;
-    touch(n, true);
+    take(theirs, k);
+    fork(n);
     await put([theirs, n]);
     add(theirs);
     split(n);

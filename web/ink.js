@@ -864,7 +864,10 @@ export class Ink {
         if (e.timeStamp - this.tapped < 320) {
           this.tapped = 0;
           this.toggleZoom();
-        } else this.tapped = e.timeStamp;
+        } else {
+          this.tapped = e.timeStamp;
+          this.onFinger();
+        }
         return;
       }
       if (g.gap === 0) this.onFinger();
@@ -886,7 +889,7 @@ export class Ink {
     }
     if (this.live?.id !== e.pointerId) return;
     this.stats.penMs += e.timeStamp - this.live.start;
-    if (this.live.closing && this.live.stroke.pts?.length === 3) {
+    if (this.live.closing && this.live.stroke.pts && this.isTap(e)) {
       // a tap beside a picked shape only lets go of it
       clearTimeout(this.live.timer);
       this.live = null;
@@ -894,6 +897,12 @@ export class Ink {
       return;
     }
     this.finish();
+  }
+
+  /** Short and nearly still. A pencil tip always slides a little. */
+  isTap(e) {
+    const b = boxOf({ pts: this.live.stroke.pts, size: -2 }); // without the usual margin
+    return e.timeStamp - this.live.start < 300 && Math.hypot(b[2] - b[0], b[3] - b[1]) * this.scale < 6;
   }
 
   /* ---- shapes and graphs: pick, change, let go ---- */
@@ -1018,7 +1027,7 @@ export class Ink {
     if (isObj(s)) this.select(s, v.pageIndex);
   }
 
-  /* ---- undo: every change is "these strokes left, these came" ---- */
+  /* ---- undo: a change is "these strokes left, these came", or a page that came or left, or other paper ---- */
   done(op) {
     this.undoStack.push(op);
     this.redoStack = [];
@@ -1031,6 +1040,12 @@ export class Ink {
   }
   /** After undo or redo, the picked object follows its other version, or is let go if it's gone. */
   step(op, from, to) {
+    if (op.paper) {
+      this.note.paper = op.paper[to];
+      this.paint();
+      return;
+    }
+    if (op.sheet) return this.turn(op, op.added === (to === 1));
     const list = this.note.pages[op.page].strokes,
       picked = this.sel?.item;
     if (op.swap) {
@@ -1072,14 +1087,34 @@ export class Ink {
     this.changed();
   }
   setPaper(kind) {
-    this.note.paper = kind;
-    this.paint();
-    this.changed();
+    if (kind === this.note.paper) return;
+    this.finish();
+    const op = { paper: [this.note.paper, kind] };
+    this.step(op, 0, 1);
+    this.done(op);
   }
   addPage() {
     this.finish();
-    this.note.pages.push({ strokes: [] });
-    this.changed();
-    this.moveTo(this.sx, (this.note.pages.length - 1) * (PH + GAP) - (this.zoom < 1 ? 12 / this.scale : 0));
+    const op = { sheet: { strokes: [] }, at: this.note.pages.length, added: true };
+    this.turn(op, true);
+    this.done(op);
+  }
+  removePage() {
+    this.finish();
+    if (this.note.pages.length < 2) return;
+    const op = { sheet: this.note.pages[this.page], at: this.page, added: false };
+    this.turn(op, false);
+    this.done(op);
+  }
+  /** Puts a page in or takes it out, and shows the place where that happened. */
+  turn({ sheet, at }, put) {
+    this.select(null);
+    if (put) this.note.pages.splice(at, 0, sheet);
+    else this.note.pages.splice(at, 1);
+    const show = put ? at : Math.max(0, at - 1);
+    this.look(this.zoom, this.sx, show * (PH + GAP) - (this.zoom < 1 ? 12 / this.scale : 0));
+    this.paint();
+    this.paintLive();
+    this.onView(this);
   }
 }

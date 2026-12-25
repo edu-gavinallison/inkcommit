@@ -109,6 +109,7 @@ export function stepper(label, get, change) {
       e.preventDefault();
       go();
       const again = () => {
+        if (!b.isConnected) return; // what it changed may have built new buttons in its place
         go();
         t = setTimeout(again, 110);
       };

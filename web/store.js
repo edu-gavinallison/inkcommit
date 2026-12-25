@@ -39,21 +39,71 @@ const run = async (mode, f) => {
     return go(await open());
   }
 }; // iPadOS can drop the connection while the app sleeps
-export const save = (...notes) =>
-  run('readwrite', (s) => {
-    for (const n of notes) s.put(n);
-  });
-export const saveCommit = (note, ...blobs) =>
-  run('readwrite', (s, c) => {
+/** The stamp each note had when this tab last read or wrote it. Another stamp in the database means another tab changed it. */
+const seen = new Map(),
+  tabs = new BroadcastChannel('notes');
+/** What to do when a note was changed here and in another tab: set by the app, it must turn `n` into a note of its own. */
+let split = () => {};
+const write = (s, n, done) => {
+  const { id } = n;
+  s.get(id).onsuccess = (e) => {
+    const now = e.target.result,
+      mine = n.stamp !== seen.get(id); // changed here since the last save
+    if (seen.has(id) && now?.stamp !== seen.get(id) && now?.stamp !== n.stamp) {
+      if (!mine) return; // the other tab is ahead, and nothing here is lost
+      if (now) split(n, now);
+    }
+    s.put(n);
+    done.push([n.id, n.stamp]);
+  };
+};
+/** Reads a note that another tab may have saved. `take(note, stamp)` says whether this tab goes on with that version. */
+let take = () => false;
+export const catchUp = async (id) => {
+  const n = await run('readonly', (s) => s.get(id));
+  if (n && take(n, seen.get(id))) seen.set(id, n.stamp);
+};
+export const otherTabs = (o) => {
+  ({ split, take } = o);
+  tabs.onmessage = async ({ data }) => {
+    for (const id of data) await catchUp(id).catch(() => {});
+  };
+};
+export const saveCommit = (note, ...blobs) => saveAll([note], blobs);
+export const save = (...notes) => saveAll(notes, []);
+async function saveAll(notes, blobs) {
+  let done;
+  await run('readwrite', (s, c) => {
+    done = [];
     for (const b of blobs) c.put(b);
-    s.put(note);
+    for (const n of notes) write(s, n, done);
   });
-export const all = () => run('readonly', (s) => s.getAll());
-export const remove = (id) => run('readwrite', (s) => s.delete(id));
+  for (const [id, stamp] of done) seen.set(id, stamp);
+  tabs.postMessage(done.map(([id]) => id));
+}
+export const all = async () => {
+  const list = await run('readonly', (s) => s.getAll());
+  for (const n of list) seen.set(n.id, n.stamp);
+  return list;
+};
+export const remove = async (id) => {
+  await run('readwrite', (s) => s.delete(id));
+  seen.delete(id);
+};
 export const commit = (id) => run('readonly', (_, c) => c.get(id));
 export const keepCommit = (b) => run('readwrite', (_, c) => c.put(b));
 export const image = (id) => run('readonly', (_, c, i) => i.get(id));
 export const keepImage = (p) => run('readwrite', (_, c, i) => i.put(p));
+/** Commits of notes that are gone for good go too. Everything happens in one step, so a commit being saved is never taken for one. */
+export const tidyCommits = () =>
+  run('readwrite', (s, c) => {
+    s.getAll().onsuccess = (e) => {
+      const used = new Set(e.target.result.flatMap((n) => (n.commits ?? []).map((x) => x.id)));
+      c.getAllKeys().onsuccess = (k) => {
+        for (const id of k.target.result) if (!used.has(id)) c.delete(id);
+      };
+    };
+  });
 /** Pictures no note has used for a day are let go. */
 export const tidyImages = (used) =>
   run('readwrite', (_, c, i) => {

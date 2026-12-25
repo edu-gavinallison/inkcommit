@@ -320,7 +320,7 @@ h2 {
   min-height: 0;
   background: var(--bg);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
 }
 #room > header {
   display: flex;
@@ -899,7 +899,9 @@ mark {
   min-height: 48px;
 }
 .menu.grid {
-  grid-template-columns: repeat(5, 116px);
+  width: min(612px, calc(100vw - 24px));
+  grid-template-columns: repeat(auto-fill, 116px);
+  justify-content: center;
   gap: 4px;
   max-height: calc(100vh - 90px);
   overflow-y: auto;
@@ -1219,6 +1221,10 @@ mark {
 }
 .commits .dim {
   font-size: 14px;
+}
+.commit b,
+.rel b {
+  overflow-wrap: anywhere;
 }
 .commit::before {
   content: '';

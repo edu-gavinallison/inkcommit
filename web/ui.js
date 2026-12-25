@@ -83,6 +83,11 @@ export function toast(text, undo) {
   toast.t = setTimeout(() => (el.hidden = true), 5000);
 }
 
+/** An Undo is only right while what it would undo is still the last thing that happened. */
+export const hushUndo = () => {
+  if ($('#toast button')) $('#toast').hidden = true;
+};
+
 export function menu(from, list, cls = '') {
   const back = div('back'),
     box = div(`menu ${cls}`),
@@ -128,11 +133,12 @@ addEventListener(
   },
   true,
 );
-export function ask(title, value, label, done, optional = false) {
+export function ask(title, value, label, done, optional = false, most = 0) {
   const back = div('back dark');
   back.innerHTML = `<form class="ask"><h1>${esc(title)}</h1><input aria-label="${esc(title)}" autocomplete="off"><div class="end"><button type="button" class="plain">Cancel</button><button class="go">${esc(label)}</button></div></form>`;
   const input = back.querySelector('input');
   input.value = value;
+  if (most) input.maxLength = most;
   back.querySelector('.plain').onclick = () => back.remove();
   back.firstChild.onsubmit = (e) => {
     e.preventDefault();

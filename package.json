@@ -11,12 +11,14 @@
   "scripts": {
     "start": "node server/index.ts",
     "test": "node --test \"test/*.test.js\"",
+    "test:browser": "node --test \"test/browser/*.test.js\"",
     "typecheck": "tsc",
     "format": "prettier --write .",
-    "check": "prettier --check . && tsc && npm test"
+    "check": "prettier --check . && tsc && npm test && npm run test:browser"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
+    "playwright-core": "^1.66.1",
     "prettier": "^3.10.3",
     "typescript": "^7.1.2"
   }

@@ -6,6 +6,9 @@ import {
   all,
   remove,
   saveCommit,
+  catchUp,
+  otherTabs,
+  tidyCommits,
   keepCommit,
   commit as storedCommit,
   image as storedImage,
@@ -15,9 +18,9 @@ import {
 import { from as imagesFrom, onPicture, drawable, ready, prepare, place } from './images.js';
 import { changed, record, last, pagesAt } from './commits.js';
 import { showHistory } from './history.js';
-import { createSync, touch, dirty, blank } from './sync.js';
+import { createSync, touch, dirty, blank, fork } from './sync.js';
 import { makePdf } from './pdf.js';
-import { $, ago, ask, button, count, div, esc, I, icon, menu, toast } from './ui.js';
+import { $, ago, ask, button, count, div, esc, hushUndo, I, icon, menu, toast } from './ui.js';
 import { MARKS, PENS, slider } from './controls.js';
 import { createInserts } from './inserts.js';
 import { createQuick } from './quick.js';
@@ -60,7 +63,13 @@ const extras = {
   },
 };
 /** From data/settings.json on the computer, remembered for when it can't be reached. ai: null until someone chooses. */
-let setup = { ai: null, subjects: [], known: false, ...JSON.parse(localStorage.getItem('setup') ?? '{}') };
+let setup = { ai: null, subjects: [], known: false };
+try {
+  const s = JSON.parse(localStorage.getItem('setup'));
+  if (Array.isArray(s?.subjects)) setup = { ...setup, ...s };
+} catch {
+  /* asked again in a moment */
+}
 const own = (kind) =>
     extras
       .all()
@@ -117,68 +126,102 @@ function paper(n, width = 480) {
   return el;
 }
 const GONE = '\0gone',
-  named = (s) => s.replace(/^project:/, ''),
+  PROJECT = '\0project:', // no name can start with this
+  named = (s) => (s.startsWith(PROJECT) ? s.slice(PROJECT.length) : s),
   slim = matchMedia('(max-width:900px)');
-const drafting = (n) => n.state === 'draft' || (n.state === 'filed' && changed(n));
-const addSubject = (done) =>
-  ask('New subject', '', 'Add', (s) => {
-    const same = subjects().find((x) => x.toLowerCase() === s.toLowerCase());
-    if (!same) extras.put({ key: keyFor('subject', s), kind: 'subject', name: s });
-    done(same ?? s);
-  });
-const addProject = (done) =>
-  ask('New project', '', 'Add', (s) => {
-    const same = projects().find((x) => x.toLowerCase() === s.toLowerCase());
-    if (!same) extras.put({ key: keyFor('project', s), kind: 'project', name: s });
-    done(same ?? s);
-  });
-/** Every note there moves along. Claude's older suggestion still has the old name, so it counts as answered. */
+const drafting = (n) => n.state === 'draft' || (n.state !== 'gone' && changed(n));
+const names = (kind) => (kind === 'subject' ? subjects() : projects()),
+  sameName = (kind, s) => names(kind).find((x) => x.toLowerCase() === s.toLowerCase()),
+  LONGEST = 60; // for the name of a subject or project
+const adder = (kind) => (done) =>
+  ask(
+    `New ${kind}`,
+    '',
+    'Add',
+    (s) => {
+      const same = sameName(kind, s);
+      if (!same) extras.put({ key: keyFor(kind, s), kind, name: s });
+      done(same ?? s);
+    },
+    false,
+    LONGEST,
+  );
+const addSubject = adder('subject'),
+  addProject = adder('project');
+/** Claude may still suggest a subject that was renamed or removed here since. */
+const dropped = (s) => extras.all().some((x) => x.key === keyFor('subject', s) && x.gone);
+/** Every note there moves along. Claude's older suggestion still has the old name, so it counts as answered. Returns the way back. */
 function relabel(kind, from, to) {
+  const before = [];
   for (const n of items) {
+    const suggested = n.state === 'sort' && [n.choice?.[kind], guessOf(n)?.[kind]].includes(from);
+    if (n[kind] === from || suggested)
+      before.push([
+        n,
+        { [kind]: n[kind], settled: n.settled, choice: structuredClone(n.choice), touched: n.touched },
+      ]);
     if (n[kind] === from) {
       n[kind] = to;
       if (n.read) n.settled = n.read.ink;
       keep(n);
     }
-    if (n.state !== 'sort' || (n.choice?.[kind] !== from && guessOf(n)?.[kind] !== from)) continue;
+    if (!suggested) continue;
     n.choice ??= { subject: '', project: '', tags: [], ...structuredClone(guessOf(n) ?? {}) };
     n.choice[kind] = to;
     n.touched = true;
     store(n).catch(() => {});
   }
+  return () => {
+    for (const [n, was] of before) {
+      if (n[kind] !== to && n[kind] !== was[kind]) continue; // moved on since
+      Object.assign(n, was);
+      keep(n);
+    }
+  };
 }
 function placeOptions(kind, name) {
-  const at = (s) => go('filed', kind === 'project' ? `project:${s}` : s),
-    here = items.filter((n) => n[kind] === name && n.state !== 'gone'),
+  const at = (s) => go('filed', kind === 'project' ? PROJECT + s : s),
+    here = items.some((n) => n[kind] === name && n.state !== 'gone'),
     gone = { key: keyFor(kind, name), kind, name, gone: true };
   return [
     [
       'Rename',
       () =>
-        ask(`Rename ${kind}`, name, 'Rename', (v) => {
-          if (v === name) return;
-          const others = (kind === 'subject' ? subjects() : projects()).filter((x) => x !== name),
-            to = others.find((x) => x.toLowerCase() === v.toLowerCase()) ?? v;
-          if (keyFor(kind, to) !== gone.key) extras.put(gone);
-          extras.put({ key: keyFor(kind, to), kind, name: to });
-          relabel(kind, name, to);
-          at(to);
-        }),
+        ask(
+          `Rename ${kind}`,
+          name,
+          'Rename',
+          (v) => {
+            if (v === name) return;
+            const other = names(kind).find((x) => x !== name && x.toLowerCase() === v.toLowerCase()),
+              to = other ?? v,
+              now = { key: keyFor(kind, to), kind, name: to };
+            if (now.key !== gone.key) extras.put(gone);
+            extras.put(now);
+            const back = relabel(kind, name, to);
+            at(to);
+            toast(other ? `Joined with ${to}, which was already there` : `Renamed to ${to}`, () => {
+              if (!other && now.key !== gone.key) extras.put({ ...now, gone: true });
+              extras.put({ ...gone, gone: false });
+              back();
+              at(name);
+            });
+          },
+          false,
+          LONGEST,
+        ),
     ],
     [
       'Remove',
       () => {
-        if (kind === 'subject' && here.length)
+        if (kind === 'subject' && here)
           return toast(`${name} still has notes. Rename it, or move them first.`);
         extras.put(gone);
-        relabel(kind, name, '');
+        const back = relabel(kind, name, '');
         go('filed');
         toast(`Removed ${name}`, () => {
           extras.put({ ...gone, gone: false });
-          for (const n of here) {
-            n[kind] = name;
-            keep(n);
-          }
+          back();
           at(name);
         });
       },
@@ -193,6 +236,7 @@ const go = (t, s = '') => {
   $('#library').classList.remove('drawer');
   render();
 };
+let shownPlace = '';
 function render() {
   if (!loaded) return;
   const live = items.filter((n) => n.state !== 'gone').sort((a, b) => b.when - a.when),
@@ -203,7 +247,7 @@ function render() {
     sort = by('sort');
   if (
     (subject === GONE && !gone.length) ||
-    (subject.startsWith('project:') && !projects().includes(subject.slice(8)))
+    (subject.startsWith(PROJECT) && !projects().includes(named(subject)))
   )
     subject = '';
   const place = (d, name, n, t, s = '') =>
@@ -224,9 +268,9 @@ function render() {
     place(I.tray, 'To sort', sort.length, 'sort'),
     head('Subjects', () => addSubject((s) => go('filed', s))),
     ...subjects().map((s) => place(I.folder, s, filed.filter((n) => n.subject === s).length, 'filed', s)),
-    head('Projects', () => addProject((p) => go('filed', `project:${p}`))),
+    head('Projects', () => addProject((p) => go('filed', PROJECT + p))),
     ...(mine.length
-      ? mine.map((p) => place(I.box, p, filed.filter((n) => n.project === p).length, 'filed', `project:${p}`))
+      ? mine.map((p) => place(I.box, p, filed.filter((n) => n.project === p).length, 'filed', PROJECT + p))
       : [div('hush', 'None yet')]),
     ...(gone.length ? [div('hush'), place(I.bin, 'Recently deleted', gone.length, 'filed', GONE)] : []),
   );
@@ -244,10 +288,7 @@ function render() {
   const real = !query && tab === 'filed' && subject && subject !== GONE;
   $('#place').hidden = !real;
   $('#place').onclick = (e) =>
-    menu(
-      e.currentTarget,
-      placeOptions(subject.startsWith('project:') ? 'project' : 'subject', named(subject)),
-    );
+    menu(e.currentTarget, placeOptions(subject.startsWith(PROJECT) ? 'project' : 'subject', named(subject)));
   $('#views').hidden = !query && tab === 'sort';
   $('#views').replaceChildren(
     ...[
@@ -273,8 +314,14 @@ function render() {
           ? grid(drafts)
           : empty('Everything is committed. Notes with new ink wait here until you commit them.', I.draft)
         : renderPlace(live, filed, gone);
-  const top = offer();
+  const top = offer(),
+    // The same place as before, such as after a tap on a subject in To sort: stay where it was scrolled to.
+    here = [tab, subject, pick, asList()].join('|'),
+    scrolled = () => document.querySelectorAll('#main .scroll, #main .sort'),
+    was = here === shownPlace ? [...scrolled()].map((x) => x.scrollTop) : [];
+  shownPlace = here;
   $('#main').replaceChildren(top.length ? div('with-banner', div('banner', ...top), body) : body);
+  scrolled().forEach((x, i) => (x.scrollTop = was[i] ?? 0));
 }
 const asList = () => localStorage.getItem('as-list') === '1',
   grid = (list) => div(`pages scroll${asList() ? ' rows' : ''}`, ...list.map(card));
@@ -358,7 +405,7 @@ function options(n) {
       [
         'Put back',
         () => {
-          n.state = n.was ?? 'draft';
+          n.state = n.was === 'filed' && !n.subject ? 'sort' : (n.was ?? 'draft'); // its subject may be gone by now
           delete n.gone;
           keep(n);
           render();
@@ -395,7 +442,7 @@ function options(n) {
             title: `${n.title || (n.state === 'draft' ? 'Untitled' : nameOf(n))} copy`,
             when: Date.now(),
           };
-        c.ink = crypto.randomUUID();
+        if (changed(n)) c.ink = crypto.randomUUID();
         items.splice(items.indexOf(n), 0, c);
         keep(c);
         render();
@@ -421,7 +468,7 @@ function options(n) {
           .catch(() => {});
       },
     ]);
-  if (n.state === 'filed' && changed(n))
+  if (n.state !== 'draft' && changed(n))
     list.push([
       'Commit changes',
       () =>
@@ -431,9 +478,9 @@ function options(n) {
           'Commit',
           (m) =>
             commitNote(n, m)
-              .then(() => {
+              .then((made) => {
                 render();
-                toast('Committed');
+                toast(made ? 'Committed' : NOTHING);
               })
               .catch(() => {}),
           true,
@@ -490,8 +537,8 @@ function renderPlace(live, filed, gone) {
   const shown =
     subject === GONE
       ? gone
-      : subject.startsWith('project:')
-        ? filed.filter((n) => n.project === subject.slice(8))
+      : subject.startsWith(PROJECT)
+        ? filed.filter((n) => n.project === named(subject))
         : subject
           ? filed.filter((n) => n.subject === subject)
           : live;
@@ -518,6 +565,7 @@ const moving = (n) => {
   const g = guessOf(n);
   return (
     g &&
+    !dropped(g.subject) &&
     n.read.status === 'done' &&
     n.settled !== n.read.ink &&
     last(n)?.ink === n.read.ink &&
@@ -566,7 +614,7 @@ function offer() {
   if (!setup.known || setup.ai !== null) return [];
   const say = Object.assign(document.createElement('p'), {
     textContent:
-      'Let Claude sort your notes? Pictures of the pages you commit are sent to Anthropic, using the Claude login on your computer. That includes notes you have already committed. Claude suggests a title, subject and project. You decide.',
+      'Let Claude sort your notes? Pictures of the pages you commit are sent to Anthropic, using the Claude login on your computer, with the note’s title, description and earlier text, and the names of your subjects and projects. That includes notes you have already committed. Claude suggests a title, subject and project. You decide.',
   });
   return [
     div(
@@ -602,6 +650,10 @@ async function getSetup(change) {
   localStorage.setItem('setup', JSON.stringify(setup));
   if (JSON.stringify(setup) !== was) soften(true);
 }
+const WHY = {
+  signin: 'Claude Code isn’t signed in on your computer. Run “claude” there and sign in.',
+  missing: 'Claude Code wasn’t found on your computer. Install it there and sign in.',
+};
 function renderSort(list) {
   if (!list.length) return empty('Everything is sorted. Commit a note and it shows up here.', I.tray);
   const n = list.find((x) => x.id === pick) ?? list[0];
@@ -609,7 +661,13 @@ function renderSort(list) {
   const guess = guessOf(n);
   n.choice ??= { subject: '', project: '', tags: [] };
   if (guess && !n.touched)
-    n.choice = { subject: guess.subject, project: guess.project ?? '', tags: [...guess.tags] };
+    n.choice = {
+      subject: dropped(guess.subject) ? '' : guess.subject,
+      project: guess.project ?? '',
+      tags: [...guess.tags],
+    };
+  const asked = (x) =>
+    x.touched ? x.choice?.subject : dropped(guessOf(x).subject) ? '' : guessOf(x).subject;
   const rows = list.map((x) => {
     const b = button(
       '',
@@ -622,7 +680,7 @@ function renderSort(list) {
     b.append(paper(x));
     b.insertAdjacentHTML(
       'beforeend',
-      `<span><b>${esc(nameOf(x))}</b><span class="dim">${guessOf(x) ? `${esc(guessOf(x).subject)}?` : failed(x) ? 'Needs a subject' : x.pictured === x.ink && !dirty(x) ? (setup.ai ? 'Claude is reading' : 'Pick a subject') : 'Waiting to be sent'}</span></span>`,
+      `<span><b>${esc(nameOf(x))}</b><span class="dim">${drafting(x) ? '<span class="open">Not committed</span>' : guessOf(x) ? (asked(x) ? `${esc(asked(x))}?` : 'Pick a subject') : failed(x) ? 'Needs a subject' : x.pictured === x.ink && !dirty(x) ? (setup.ai ? 'Claude is reading' : 'Pick a subject') : 'Waiting to be sent'}</span></span>`,
     );
     return b;
   });
@@ -644,12 +702,14 @@ function renderSort(list) {
   if (!setup.ai && !guess) say.textContent = 'Pick a subject, and a project if it has one.';
   else
     say.textContent = failed(n)
-      ? 'Claude couldn’t read this page. The note is safe. Pick a subject, or try again.'
+      ? `${WHY[n.read.why] ?? 'Claude couldn’t read this page.'} The note is safe. Pick a subject, or try again.`
       : guess
         ? 'Suggested by Claude. Change anything that’s off.'
-        : n.pictured === n.ink && !dirty(n)
-          ? 'Claude is reading the page. You can file it yourself without waiting.'
-          : 'Saved on this device. Claude reads it once it reaches your computer. You can file it yourself without waiting.';
+        : n.read?.why
+          ? 'Claude couldn’t read this page yet and will try again in a few minutes. You can file it yourself without waiting.'
+          : n.pictured === n.ink && !dirty(n)
+            ? 'Claude is reading the page. You can file it yourself without waiting.'
+            : 'Saved on this device. Claude reads it once it reaches your computer. You can file it yourself without waiting.';
   const add = button(
     'New subject',
     () =>
@@ -666,17 +726,19 @@ function renderSort(list) {
       'Subject',
       div(
         'chips',
-        ...[...new Set([...subjects(), guess?.subject, n.choice.subject])].filter(Boolean).map((s) =>
-          button(
-            esc(s),
-            () => {
-              n.choice.subject = s;
-              n.touched = true;
-              render();
-            },
-            { class: 'chip', 'aria-pressed': n.choice.subject === s },
+        ...[...new Set([...subjects(), guess && !dropped(guess.subject) && guess.subject, n.choice.subject])]
+          .filter(Boolean)
+          .map((s) =>
+            button(
+              esc(s),
+              () => {
+                n.choice.subject = s;
+                n.touched = true;
+                render();
+              },
+              { class: 'chip', 'aria-pressed': n.choice.subject === s },
+            ),
           ),
-        ),
         add,
       ),
     ),
@@ -855,6 +917,37 @@ const sync = createSync({
   split: (n) => toast(`“${n.title}” was also changed on another device. Both are kept.`),
   changed: () => soften(),
 });
+otherTabs({
+  split: (n, theirs) => {
+    fork(n);
+    items.push(theirs);
+    toast(`“${n.title}” was also changed in another tab. Both are kept.`);
+    soften(true);
+  },
+  take: (n, was) => {
+    const mine = everything().find((x) => x.id === n.id);
+    if (mine && n.stamp === was) {
+      // the same version, or the one this tab is changing: only how far it was sent is new
+      const { rev, acked, sent, read, pictured } = n;
+      if ((rev ?? 0) >= (mine.rev ?? 0))
+        Object.assign(mine, {
+          rev,
+          acked,
+          read,
+          pictured,
+          sent: [...new Set([...(mine.sent ?? []), ...(sent ?? [])])],
+        });
+      return true;
+    }
+    if (mine && (mine === open || mine.stamp !== was)) return false; // a save here will notice and keep both
+    if (mine) {
+      for (const k of Object.keys(mine)) delete mine[k];
+      Object.assign(mine, n);
+    } else items.push(n);
+    soften();
+    return true;
+  },
+});
 // News from your computer redraws the lists, but never under a finger that is typing or choosing.
 let shownState = '';
 function soften(force) {
@@ -920,6 +1013,7 @@ function write() {
 }
 function openNote(n) {
   if (n.state === 'gone') return toast('Put this note back first. Use the dots under it.');
+  hushUndo();
   open = n;
   $('#library').hidden = true;
   $('#writer').hidden = false;
@@ -972,7 +1066,8 @@ async function commitsOf(n, everything = false) {
   );
   return m;
 }
-/** The commit and the note that points to it are saved together, or neither is. */
+const NOTHING = 'Nothing has changed since the last commit';
+/** The commit and the note that points to it are saved together, or neither is. False if there was nothing new to commit. */
 async function commitNote(n, message = '') {
   const r = record(n, await commitsOf(n), message),
     before = { state: n.state, commits: n.commits, stamp: n.stamp, when: n.when };
@@ -989,6 +1084,7 @@ async function commitNote(n, message = '') {
     throw e;
   }
   sync.soon(300);
+  return !!r;
 }
 const messageOf = (n, c, i) => c.message || n.read?.said?.[c.id] || (i ? 'Update' : 'First version');
 /** Notes that share a project, tags or telling words. */
@@ -1079,6 +1175,7 @@ async function close() {
   $('#library').hidden = false;
   $('#check').hidden = true;
   render();
+  savedAt.then(() => catchUp(n.id)).catch(() => {});
   renew();
 }
 function setTool(k) {
@@ -1180,6 +1277,9 @@ function bar() {
             ],
           ]
         : []),
+      ...(open.note.pages.length > 1
+        ? [[`${icon(I.bin)}Remove page ${ink.page + 1}`, () => ink.removePage(), { class: 'with' }]]
+        : []),
       [
         `${icon(I.share)}Share as PDF`,
         () => {
@@ -1271,7 +1371,7 @@ function commit() {
   if (first && blank(open)) return toast('This note is empty. Write something first.');
   const box = $('#commit');
   box.hidden = false;
-  box.innerHTML = `<form><h1>${first ? 'Commit' : 'Commit changes'}</h1><input name="message" placeholder="What changed (optional)" aria-label="What changed" autocomplete="off" ${first ? 'hidden' : ''}><input name="title" placeholder="Title (optional)" aria-label="Title" autocomplete="off"><input name="about" placeholder="What it's about (optional)" aria-label="What it's about" autocomplete="off"><p class="dim">${setup.ai ? (first ? 'Skip both if you like. Claude suggests a title and subject next.' : 'Leave “What changed” empty and Claude writes it.') : 'You can come back to this version at any time.'}</p><div class="end"><button type="button" class="plain">Keep writing</button><button class="go">Commit</button></div></form>`;
+  box.innerHTML = `<form><h1>${first ? 'Commit' : 'Commit changes'}</h1><input name="message" placeholder="What changed (optional)" aria-label="What changed" autocomplete="off" ${first ? 'hidden' : ''}><input name="title" placeholder="Title (optional)" aria-label="Title" autocomplete="off"><input name="about" placeholder="What it's about (optional)" aria-label="What it's about" autocomplete="off"><p class="dim">${setup.ai ? (first ? 'Skip both if you like. Claude suggests a title and subject next.' : 'Leave “What changed” empty and Claude writes it for the newest commit.') : 'You can come back to this version at any time.'}</p><div class="end"><button type="button" class="plain">Keep writing</button><button class="go">Commit</button></div></form>`;
   const f = box.firstChild;
   f.title = '';
   f.elements.title.value = open.title;
@@ -1280,11 +1380,12 @@ function commit() {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const n = open;
+    let made;
     document.activeElement?.blur();
     delete n.edit;
     Object.assign(n, { title: f.elements.title.value.trim(), about: f.elements.about.value.trim() });
     try {
-      await commitNote(n, f.elements.message.value.trim());
+      made = await commitNote(n, f.elements.message.value.trim());
     } catch {
       return;
     }
@@ -1295,7 +1396,7 @@ function commit() {
       pick = n.id;
     }
     render();
-    toast(n.state === 'sort' ? 'Committed to To sort' : 'Committed');
+    toast(!made ? NOTHING : n.state === 'sort' ? 'Committed to To sort' : 'Committed');
   };
 }
 
@@ -1423,6 +1524,7 @@ try {
   }
   const old = saved.filter((n) => n.state === 'gone' && Date.now() - n.gone > 30 * 864e5 && !dirty(n));
   for (const n of old) await remove(n.id);
+  tidyCommits().catch(() => {});
   tidyImages(new Set(saved.flatMap((n) => n.images ?? []))).catch(() => {});
   items = saved.filter((n) => !old.includes(n)).sort((a, b) => b.when - a.when);
 } catch {

@@ -94,7 +94,7 @@ export function createInserts({ ink, extras }) {
         head(
           mine.length
             ? 'My templates'
-            : 'To make your own template, pick something on the page and tap the bookmark.',
+            : 'To make your own template, press and hold something on the page to pick it, then tap the bookmark.',
         ),
         ...own,
         ...(mine.length ? [head('Start fresh')] : []),
