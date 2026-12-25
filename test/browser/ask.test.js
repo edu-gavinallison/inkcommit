@@ -342,6 +342,17 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await p.locator('#panel').waitFor({ state: 'hidden' });
     assert.equal(JSON.stringify(await first(p)), was);
   });
+  test('every tool fits in the bar on a tablet held upright', async (t) => {
+    const { p } = await open(t, { size: { width: 820, height: 1180 } });
+    for (const width of [820, 768, 744]) {
+      await p.setViewportSize({ width, height: 1100 });
+      for (const tool of ['Pen', 'Eraser', 'Highlighter', 'Lasso']) {
+        await p.click(`[aria-label="${tool}"]`);
+        const b = await p.locator('[aria-label="Add image"]').boundingBox();
+        assert.ok(b.x + b.width <= width, `${tool} at ${width}: ends at ${b.x + b.width}`);
+      }
+    }
+  });
   test('on a tablet and on a phone everything can be reached', async (t) => {
     for (const size of [
       { width: 820, height: 1180 },

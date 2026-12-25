@@ -1122,9 +1122,6 @@ mark {
 #panel .line {
   flex-wrap: wrap;
 }
-#panel .step:first-child {
-  padding-left: 0;
-}
 .dab {
   width: 22px;
   height: 22px;
@@ -1182,6 +1179,9 @@ mark {
 #quick .ic[aria-pressed='true'] {
   background: var(--soft);
   color: var(--accent);
+}
+#panel .step {
+  padding-left: 0;
 }
 #quick .wide-ic {
   width: auto;
@@ -1423,6 +1423,17 @@ mark {
   }
   #quick .line {
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 860px) {
+  #bar .gap {
+    margin: 0 3px;
+  }
+  #bar .tool {
+    min-width: 42px;
+  }
+  #bar .ink {
+    min-width: 36px;
   }
 }
 @media (max-width: 800px) {

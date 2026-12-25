@@ -364,7 +364,13 @@ export function createQuick({ ink, saveTemplate, several }) {
       mid = ((b[0] + b[2]) / 2 - ink().sx) * s,
       w = el.offsetWidth,
       h = el.offsetHeight,
-      room = sel.items ? 12 : isShape(sel.item) || sel.item.kind === 'image' ? 62 : 6;
+      room = sel.items
+        ? 12
+        : sel.item.kind === 'text'
+          ? 30
+          : isShape(sel.item) || sel.item.kind === 'image'
+            ? 62
+            : 6;
     const y =
       top - room - h > 6
         ? top - room - h

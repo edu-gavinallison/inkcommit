@@ -388,7 +388,7 @@ export function createAsk({ ink, why }) {
     /** The buttons for things picked together. */
     bar() {
       const b = (d, label, act) => button(icon(d), act, { 'aria-label': label, class: 'ic' }),
-        named = (d, label, act) => button(`${icon(d)}${label}`, act, { class: 'wide-ic' });
+        named = (d, label, act) => button(`${icon(d)}${label}`, act, { class: 'ic wide-ic' });
       return div(
         'line',
         named(SPARK, 'Ask Claude', () => form()),

@@ -392,7 +392,11 @@ export function drawObject(c, o) {
   for (const t of texts) {
     c.font = FACE(t.size);
     c.textAlign = t.align;
-    c.fillText(t.s, t.x, t.y);
+    if (o.kind === 'text') {
+      // Capitals and digits are about 0.7 of the letter size, whatever the font. This puts them in the middle.
+      c.textBaseline = 'alphabetic';
+      c.fillText(t.s, t.x, t.y + t.size * 0.35);
+    } else c.fillText(t.s, t.x, t.y);
   }
   c.restore();
 }
