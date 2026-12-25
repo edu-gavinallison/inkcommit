@@ -16,7 +16,7 @@ import {
   set,
   shiftBy,
 } from './objects.js';
-import { around, caught, copied, shifted, union } from './group.js';
+import { around, caught, copies, joined, loose, shifted, touches, union, whole } from './group.js';
 export const PW = 1080,
   PH = 1398,
   GAP = 18;
@@ -581,7 +581,7 @@ export class Ink {
         if (found) {
           this.live = null;
           this.paintLive();
-          this.select(found, v.pageIndex);
+          this.pick(found, v.pageIndex);
         }
         return;
       }
@@ -948,7 +948,7 @@ export class Ink {
           found = this.note.pages[i] && this.find(x, y - i * (PH + GAP), i, 24, true);
         if (found) {
           this.tapped = 0;
-          this.select(found, i);
+          this.pick(found, i);
           return;
         }
         if (this.sel || this.group) {
@@ -1002,6 +1002,19 @@ export class Ink {
     this.paintLive();
     this.onSelect(this.group);
   }
+  /** One thing, or everything in its group. */
+  pick(item, page) {
+    const all = whole(this.note.pages[page].strokes, [item]);
+    if (all.length > 1) this.gather(all, page);
+    else this.select(item, page);
+  }
+  /** Makes the picked things one group that is picked and moved as a whole, or takes it apart again. */
+  tie(on) {
+    const { items, page } = this.group,
+      next = on ? joined(items) : items.map(loose);
+    this.make({ page, swaps: items.map((s, i) => [s, next[i]]), gone: [], added: [] });
+    this.gather(next, page);
+  }
   /** Starts moving the group: by its handle with anything, or from inside its frame with a finger or the lasso. */
   grabs(e, finger) {
     const [x, y] = this.at(e),
@@ -1040,17 +1053,21 @@ export class Ink {
       by = (lo, hi, end) => (hi + 36 <= end - 20 || lo - 36 < 20 ? 36 : -36),
       dx = by(b[0], b[2], PW),
       dy = by(b[1], b[3], PH),
-      added = inOrderOf(this.note.pages[page].strokes, items).map((s) => copied(s, dx, dy));
+      added = copies(inOrderOf(this.note.pages[page].strokes, items), dx, dy);
     this.make({ page, gone: [], added });
     this.gather(added, page);
+  }
+  /** What goes, with where it was. From the end, so the places before it still hold. */
+  places(list, items) {
+    return items
+      .map((s) => [list.indexOf(s), s])
+      .filter(([i]) => i >= 0)
+      .sort((a, b) => b[0] - a[0]);
   }
   removeGroup() {
     const { items, page } = this.group,
       list = this.note.pages[page].strokes,
-      gone = items
-        .map((s) => [list.indexOf(s), s])
-        .filter(([i]) => i >= 0)
-        .sort((a, b) => b[0] - a[0]); // from the end, so the places before it still hold
+      gone = this.places(list, items);
     this.select(null);
     this.make({ page, gone, added: [] });
   }
@@ -1061,19 +1078,20 @@ export class Ink {
   }
 
   /* ---- a change to look at first. The note stays as it is until keep(). ---- */
-  preview(sheet, { swaps = [], added = [], also = [] }) {
+  preview(sheet, { swaps = [], added = [], gone = [], also = [] }) {
     const page = this.note.pages.indexOf(sheet),
       to = new Map(swaps);
-    if (page < 0 || swaps.some(([s]) => !sheet.strokes.includes(s))) return false;
+    if (page < 0 || [...to.keys(), ...gone].some((s) => !sheet.strokes.includes(s))) return false;
     this.finish();
     this.select(null);
     this.ghost = {
       sheet,
       top: page * (PH + GAP),
-      list: [...sheet.strokes.map((s) => to.get(s) ?? s), ...added],
-      box: around([...also, ...added, ...to.values()]),
+      list: [...sheet.strokes.filter((s) => !gone.includes(s)).map((s) => to.get(s) ?? s), ...added],
+      box: around([...also, ...added, ...gone, ...to.values()]),
       swaps,
       added,
+      gone,
       also,
     };
     this.paint();
@@ -1087,10 +1105,11 @@ export class Ink {
     this.paintLive();
   }
   keep() {
-    const { sheet, swaps, added, also } = this.ghost,
+    const { sheet, swaps, added, gone, also } = this.ghost,
       page = this.note.pages.indexOf(sheet);
     this.ghost = null;
-    if (swaps.length || added.length) this.make({ page, swaps, gone: [], added });
+    if (swaps.length || added.length || gone.length)
+      this.make({ page, swaps, gone: this.places(sheet.strokes, gone), added });
     this.gather([...also, ...swaps.map((p) => p[1]), ...added], page);
   }
   /** Scrolls just enough to show what is new. */
@@ -1119,14 +1138,21 @@ export class Ink {
 
   /* ---- shapes and graphs: pick, change, let go ---- */
   find(x, y, pageIndex, near, within = false) {
-    const list = this.note.pages[pageIndex].strokes.filter(isObj).reverse(),
+    const list = this.note.pages[pageIndex].strokes.filter((s) => isObj(s) || s.g).reverse(),
       size = (o) => {
         const b = reach(o);
         return (b[2] - b[0]) * (b[3] - b[1]);
       };
     return (
-      list.find((o) => onInk(o, x, y, near / this.scale)) ??
-      (within ? list.filter((o) => inside(o, x, y)).sort((a, b) => size(a) - size(b))[0] : undefined)
+      list.find((o) => touches(o, x, y, near / this.scale)) ??
+      (within
+        ? (list.filter((o) => isObj(o) && inside(o, x, y)).sort((a, b) => size(a) - size(b))[0] ??
+          list.find((s) => {
+            if (!s.g) return false;
+            const b = around(whole(list, [s])); // between the things of a group
+            return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+          }))
+        : undefined)
     );
   }
   select(item, page = 0) {
@@ -1248,8 +1274,11 @@ export class Ink {
             ? this.find(q[0], q[1], v.pageIndex, 14, true)
             : null;
       if (found)
-        this.select(found, v.pageIndex); // a tap picks one thing
-      else this.gather(caught(this.note.pages[v.pageIndex].strokes, loop), v.pageIndex);
+        this.pick(found, v.pageIndex); // a tap picks one thing, or its group
+      else {
+        const all = this.note.pages[v.pageIndex].strokes;
+        this.gather(whole(all, caught(all, loop)), v.pageIndex);
+      }
       return;
     }
     const list = this.note.pages[v.pageIndex].strokes,

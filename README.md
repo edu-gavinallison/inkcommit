@@ -18,10 +18,10 @@ Handwritten notes that work like git. Write with a pencil, commit, and one tap f
 - **Filed with one tap.** After a commit, Claude can suggest a title, subject, project and tags, write the message for your newest commit, and suggest a new home when a note has changed. Nothing is filed, moved or renamed until you accept. Until then, a note without a title shows Claude's suggestion.
 - **A real git repository.** Every commit you sync also becomes a commit in `data/git`, with page pictures and text, so you can use `git log` on your handwriting.
 - **Yours.** Notes save on your device first, work offline, and sync to your own computer. No account.
-- **Ask Claude to finish a drawing.** Draw the first few shapes, circle them with the lasso and say what you want: “make 10 of these, numbered 0 to 9”. You see the result on the page first and choose Keep, Change it or Cancel. What it draws are normal shapes, arrows and text that you can edit.
+- **Ask Claude to finish a drawing.** Draw the first few shapes, circle them with the lasso and say what you want: “make 10 of these, numbered 0 to 9”. You see the result on the page first and choose Keep, Keep and change, or Cancel. Keep and change puts it in your note and asks what should be different. What it draws are normal shapes, arrows and text that you can edit.
 - **Images.** Add photos and screenshots, then write and highlight on top of them.
 
-Also: a pressure-sensitive pen, highlighter, eraser, a lasso to move, copy, repeat or delete several things at once, typed text, arrows, shapes that straighten when you hold, charts, matrices, neural networks, your own templates and PDF sharing. With sorting on, you can search your handwriting.
+Also: a pressure-sensitive pen, highlighter, eraser, a lasso to move, copy, group, repeat or delete several things at once, typed text, arrows, shapes that straighten when you hold, charts, matrices, neural networks, your own templates and PDF sharing. With sorting on, you can search your handwriting.
 
 ![History: new ink in green, erased ink in red](docs/history.png)
 
@@ -43,7 +43,7 @@ npm start
 
 Open http://localhost:4340. If another program uses that port, pick a different one: `PORT=4341 npm start`. Only one Inkcommit can use a data folder at a time.
 
-Write with a pencil that your tablet supports, or with a mouse. Fingers don't write: they move and zoom the page, and move or resize an object you picked. To pick one, tap it with a finger, or press and hold on its line. To pick several things, ink included, draw around them with the lasso.
+Write with a pencil that your tablet supports, or with a mouse. Fingers don't write: they move and zoom the page, and move or resize an object you picked. To pick one, tap it with a finger, or press and hold on its line. To pick several things, ink included, draw around them with the lasso. Group keeps them together: after that a tap picks all of them, until you choose Ungroup.
 
 ### On a tablet
 
@@ -77,10 +77,10 @@ Sorting is **off** until you turn it on. When it is on:
 
 **Ask Claude** is separate. It works whether sorting is on or off, and only when you tap Send:
 
-- It sends a picture of the things you circled, a list of them (kind, place, size, color and any typed text) and your request to Anthropic, through the same Claude Code command. This happens before a commit. With Change it, your earlier request and Claude's answer to it go along.
+- It sends a picture of the things you circled, a list of them (kind, place, size, color and any typed text) and your request to Anthropic, through the same Claude Code command. This happens before a commit. When you ask for a change to a drawing, your earlier requests go along, and Claude's last answer if it didn't draw anything.
 - Other writing on the page, the note's title and your other notes are not sent.
 - Claude gets no tools. It answers with a list of steps from a fixed set, such as "repeat this 10 times". The app checks every step, does the layout itself, and refuses the whole answer if anything in it is off.
-- Nothing is in your note until you tap Keep, and one Undo takes all of it back. Claude can add things and adjust the shapes and typed text you circled. It can't delete anything or redraw your pen strokes. When it lines up a shape that you wrote in, the writing moves along with it.
+- Nothing is in your note until you tap Keep, and one Undo takes all of it back. Claude can add things, move what you circled, and adjust shapes and typed text. It can't redraw or resize your pen strokes, and it can't delete anything you drew. Right after Keep and change it can delete what it drew itself. When it lines up a shape that you wrote in, the writing moves along with it.
 - Inkcommit doesn't store the request or the answer.
 
 Without sorting you pick the subject yourself. Everything else works except tags, handwriting search and written commit messages. Repeat, the lasso, text and arrows never use Claude.

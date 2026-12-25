@@ -671,7 +671,7 @@ export function build(name, x, y, look) {
 export const asTemplate = (o, name) => ({
   key: crypto.randomUUID(),
   name,
-  item: structuredClone({ ...o, locked: false }),
+  item: structuredClone({ ...o, locked: false, g: undefined }),
 });
 export function fromTemplate(t, x, y) {
   const f = frame(t.item);
@@ -680,4 +680,8 @@ export function fromTemplate(t, x, y) {
     id: crypto.randomUUID(),
   };
 }
-export const shiftBy = (o, d) => ({ ...dragged(o, 'move', [0, 0], [d, d]), id: crypto.randomUUID() });
+export const shiftBy = (o, d) => ({
+  ...dragged(o, 'move', [0, 0], [d, d]),
+  id: crypto.randomUUID(),
+  g: undefined,
+});

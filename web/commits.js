@@ -1,7 +1,7 @@
 // Version history for ink. A stroke is known by a fingerprint of its content: the same fingerprint in two versions is
 // the same ink. A commit stores only strokes the earlier ones don't have, and is never changed afterwards.
 /** cyrb53 by bryc (public domain), plus the length. Quick and fine for telling strokes apart; not a cryptographic hash like git's. */
-export function keyOf(s) {
+export function keyOf({ g, ...s }) {
   const t = JSON.stringify(s);
   let a = 0xdeadbeef,
     b = 0x41c6ce57;
@@ -12,8 +12,10 @@ export function keyOf(s) {
   }
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36) + t.length.toString(36);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36) + t.length.toString(36) + (g ? `.${g}` : '');
 }
+/** Without its group: putting things in a group doesn't make them new ink. */
+const ink = (k) => k.split('.')[0];
 export const last = (n) => n.commits?.at(-1);
 /** Is there ink that no commit holds yet? */
 export const changed = (n) => (last(n) ? last(n).ink !== n.ink : n.note.pages.some((p) => p.strokes.length));
@@ -42,8 +44,8 @@ export function record(n, blobs, message = '', at = Date.now()) {
   };
 }
 function count(a, b) {
-  const A = new Set(a.flat()),
-    B = new Set(b.flat());
+  const A = new Set(a.flat().map(ink)),
+    B = new Set(b.flat().map(ink));
   return { added: [...B].filter((k) => !A.has(k)).length, removed: [...A].filter((k) => !B.has(k)).length };
 }
 /** The pages as they were at a commit, or null while a commit it leans on isn't on this device. */
@@ -58,8 +60,8 @@ export function pagesAt(n, id, blobs) {
 /** Page by page: ink that stayed, ink that was added, ink that went. */
 export function compare(before, after) {
   return Array.from({ length: Math.max(before.length, after.length) }, (_, i) => {
-    const a = (before[i]?.strokes ?? []).map((s) => [keyOf(s), s]),
-      b = (after[i]?.strokes ?? []).map((s) => [keyOf(s), s]),
+    const a = (before[i]?.strokes ?? []).map((s) => [ink(keyOf(s)), s]),
+      b = (after[i]?.strokes ?? []).map((s) => [ink(keyOf(s)), s]),
       A = new Set(a.map((x) => x[0])),
       B = new Set(b.map((x) => x[0]));
     return {

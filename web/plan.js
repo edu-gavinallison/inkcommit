@@ -1,9 +1,9 @@
 // What Claude may ask for, and the exact layout of it. Claude names things and says what goes where; it never sends a picture or
 // code. Everything here is checked, measured and placed by the app. The result is a list of normal objects to look at first.
-// It can add things and adjust the shapes and texts it was shown. It can't remove anything or change a pen stroke, except that ink
-// written in a shape moves along when that shape is moved into line.
+// It can add things, move what it was shown, and adjust shapes and texts. It can only remove what it drew itself. A pen stroke is
+// never redrawn or resized: it can only move, as when ink written in a shape goes along with that shape.
 import { isObj, scaled, typed, retyped, wide } from './objects.js';
-import { bounds, copied, shifted } from './group.js';
+import { bounds, copied, extent, shifted } from './group.js';
 
 const PW = 1080,
   PH = 1398,
@@ -38,8 +38,9 @@ const no = (what) => {
 };
 const nameFor = (table, hex) => Object.keys(table).find((k) => table[k] === hex);
 
-/** What Claude is told about the picked things: a name, a kind and a place for each. No points of any stroke. */
-export const describe = (items) =>
+/** What Claude is told about the picked things: a name, a kind and a place for each. No points of any stroke. `mine` is what it
+ * drew itself a moment ago. */
+export const describe = (items, mine = new Set()) =>
   items.map((s, i) => {
     const b = bounds(s).map(Math.round),
       own = isObj(s);
@@ -60,6 +61,7 @@ export const describe = (items) =>
       ...(own && s.fill ? { fill: nameFor(FILLS, s.fill) ?? 'light' } : {}),
       ...(s.kind === 'text' ? { text: s.o.s } : {}),
       ...(s.kind === 'line' ? { from: s.a.map(Math.round), to: s.b.map(Math.round), ends: s.o.ends } : {}),
+      ...(mine.has(s) ? { yours: true } : {}),
     };
   });
 
@@ -118,17 +120,19 @@ class Thing {
     if ((o.kind === 'ellipse' || o.kind === 'rect') && !o.rot) {
       const [cx, cy] = this.mid;
       this.now = { ...o, x: cx - w / 2, y: cy - h / 2, w, h };
-    } else this.now = scaled(o, Math.min(w / (ow || 1), h / (oh || 1)));
+    } else if (o.kind === 'line') this.now = scaled(o, Math.hypot(w, h) / (Math.hypot(ow, oh) || 1));
+    else this.now = scaled(o, Math.min(w / (ow || 1), h / (oh || 1)));
   }
 }
 const SIDES = ['top', 'bottom', 'left', 'right'],
   mean = (l) => l.reduce((a, b) => a + b, 0) / l.length;
 
 /**
- * Turns an answer into a change to the page: { say, swaps: [[was, now]], added }. Throws Unusable when any part of it isn't right,
- * so half an answer is never drawn. `items` are the picked things, in the order describe() gave them.
+ * Turns an answer into a change to the page: { say, swaps: [[was, now]], added, gone }. Throws Unusable when any part of it isn't
+ * right, so half an answer is never drawn. `items` are the picked things, in the order describe() gave them, and `mine` those that
+ * Claude drew itself and may take away again.
  */
-export function layOut(answer, items) {
+export function layOut(answer, items, mine = new Set()) {
   if (!answer || typeof answer !== 'object' || Array.isArray(answer)) no('The answer is not an object');
   const say = typeof answer.say === 'string' ? answer.say.replace(/\s+/g, ' ').trim().slice(0, 240) : '',
     steps = answer.steps;
@@ -159,8 +163,9 @@ export function layOut(answer, items) {
     if (from > to || to >= all.length) no(`${what} points past the end: ${ref}`);
     return all.slice(from, to + 1);
   };
+  const there = (things) => (things.some((t) => t.gone) ? no('It uses something it removed') : things);
   const targets = (v, what) =>
-    Array.isArray(v) ? list(v, MOST.things, what).flatMap((r) => find(r, what)) : find(v, what);
+    there(Array.isArray(v) ? list(v, MOST.things, what).flatMap((r) => find(r, what)) : find(v, what));
   const perTarget = (v, at, what) =>
     list(v, MOST.things, what).length === at.length
       ? v
@@ -169,6 +174,32 @@ export function layOut(answer, items) {
     add({ tool: 'obj', id: crypto.randomUUID(), kind: 'line', name, color, size: 3, o: { ends }, a, b });
 
   const DO = {
+    remove(s) {
+      for (const t of targets(s.at, 'at')) {
+        if (!mine.has(t.was))
+          throw new Unusable(
+            'Remove something of the writer',
+            'Claude can only remove what it drew itself, not what you drew.',
+          );
+        t.gone = true;
+      }
+    },
+    move(s) {
+      const by = list(s.by, 2, 'by').map((v) => number(v, -PH, PH, 'by'));
+      if (by.length !== 2) no('by is not two numbers');
+      for (const t of new Set(targets(s.at, 'at'))) t.now = shifted(t.now, ...by);
+    },
+    resize(s) {
+      const k = number(s.times, 0.1, 10, 'times');
+      for (const t of new Set(targets(s.at, 'at'))) {
+        if (t.pen)
+          throw new Unusable(
+            'Resize a pen stroke',
+            'Claude tried to resize your own pen strokes, so nothing was changed.',
+          );
+        t.now = scaled(t.now, k);
+      }
+    },
     repeat(s) {
       const start = targets(s.start, 'start'),
         count = number(s.count, start.length, MOST.count, 'count'),
@@ -181,7 +212,7 @@ export function layOut(answer, items) {
       for (const t of start) {
         const b = t.box;
         t.ride = old.filter((o) => {
-          if (start.includes(o)) return false;
+          if (o.gone || start.includes(o)) return false;
           const [x, y] = o.mid;
           return x > b[0] && x < b[2] && y > b[1] && y < b[3];
         });
@@ -194,18 +225,23 @@ export function layOut(answer, items) {
       const n = Math.min(per, count),
         lines = Math.ceil(count / per),
         [along, end] = down ? [h, PH] : [w, PW],
+        // Arrows side by side need far less room than a shape as long as they are.
+        clear = start.every((t) => t.now.kind === 'line')
+          ? Math.max(...start.map((t) => extent([t.now], down).size))
+          : along,
         k = down ? 1 : 0,
         mids = start.map((t) => t.mid),
         lead = Math.min(n, start.length),
         drawn = lead > 1 ? (mids[lead - 1][k] - mids[0][k]) / (lead - 1) : 0;
-      let step = gap !== undefined ? along + gap : drawn > along * 1.05 ? drawn : along * 1.35,
+      let step =
+          gap !== undefined ? clear + gap : drawn > clear * 1.05 ? drawn : clear * (clear < along ? 2 : 1.35),
         first = start[0].box[k],
         small = 1;
       const room = end - 2 * EDGE;
       if (first + (n - 1) * step + along > end - EDGE) {
         first = Math.max(EDGE, end - EDGE - (n - 1) * step - along);
         if ((n - 1) * step + along > room) {
-          step = Math.max(along * 1.1, (room - along) / Math.max(1, n - 1));
+          step = Math.max(clear * 1.1, (room - along) / Math.max(1, n - 1));
           small = Math.min(1, room / ((n - 1) * step + along));
           if (small < 0.999 && (stiff || small < 0.3))
             throw new Unusable(
@@ -218,7 +254,7 @@ export function layOut(answer, items) {
       h *= small;
       step *= small;
       const other = 1 - k,
-        across = (down ? w : h) + Math.max(step - (down ? h : w), 0),
+        across = (down ? w : h) + Math.max(step - clear, 0),
         base = mean(mids.slice(0, lead).map((q) => q[other])),
         at = (i) => {
           const a = first + (down ? h : w) / 2 + (i % per) * step,
@@ -332,7 +368,7 @@ export function layOut(answer, items) {
     connect(s) {
       const end = (v, what) => {
           if (Array.isArray(v)) return { mid: spot(v, what), box: null };
-          const [t, ...more] = find(v, what);
+          const [t, ...more] = there(find(v, what));
           return more.length
             ? no(`${what} is more than one thing`)
             : { mid: t.mid, box: t.box, round: t.now.kind === 'ellipse' };
@@ -432,13 +468,25 @@ export function layOut(answer, items) {
       });
     },
   };
-  // Shapes first, then what hangs on them, and text last, so a label can stay clear of an arrow.
-  const TURN = { repeat: 0, shape: 0, retype: 0, style: 1, arrow: 2, connect: 2, text: 3 };
+  // What goes is gone before the rest. Shapes first, then what hangs on them, and text last, so a label can stay clear of an arrow.
+  const TURN = {
+    remove: -1,
+    move: 0,
+    resize: 0,
+    repeat: 0,
+    shape: 0,
+    retype: 0,
+    style: 1,
+    arrow: 2,
+    connect: 2,
+    text: 3,
+  };
   for (const s of steps)
     if (!s || typeof s !== 'object' || !Object.hasOwn(TURN, s.do)) no(`A step does ${JSON.stringify(s?.do)}`);
-  for (const turn of [0, 1, 2, 3]) for (const s of steps) if (TURN[s.do] === turn) DO[s.do](s);
+  for (const turn of [-1, 0, 1, 2, 3]) for (const s of steps) if (TURN[s.do] === turn) DO[s.do](s);
 
-  const swaps = old.filter((t) => t.now !== t.was).map((t) => [t.was, t.now]),
+  const gone = old.filter((t) => t.gone).map((t) => t.was),
+    swaps = old.filter((t) => !t.gone && t.now !== t.was).map((t) => [t.was, t.now]),
     added = fresh.map((t) => t.now);
   for (const s of [...swaps.map((p) => p[1]), ...added]) {
     const b = bounds(s);
@@ -449,5 +497,5 @@ export function layOut(answer, items) {
         'The result would run off the page. Ask for something smaller, or move the drawing first.',
       );
   }
-  return { say, swaps, added };
+  return { say, swaps, added, gone };
 }

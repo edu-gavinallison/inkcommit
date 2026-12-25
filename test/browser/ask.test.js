@@ -166,7 +166,7 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await p.locator('#quick button', { hasText: 'Repeat' }).click();
     for (let i = 0; i < 4; i++) await p.click('[aria-label="More: How many"]');
     await p.locator('#panel button', { hasText: 'Fill the page' }).click();
-    await press(p, 'Keep');
+    await press(p, /^Keep$/);
     await has(p, 7);
     const l = circles(await first(p)),
       g = gaps(l);
@@ -231,7 +231,7 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await p.mouse.up();
     await p.waitForTimeout(300);
     assert.equal(JSON.stringify(await first(p)), was, 'nothing is in the note yet');
-    await press(p, 'Keep');
+    await press(p, /^Keep$/);
     await has(p, 11);
     const g = gaps(circles(await first(p)));
     assert.equal(g.length, 4);
@@ -250,28 +250,139 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await p.locator('.menu button', { hasText: 'History' }).click();
     await p.locator('#history .commit').first().waitFor();
   });
-  test('Change it sends the first answer along; Cancel and Undo leave the page as it was', async (t) => {
-    const { p, asked } = await open(t, { answer: () => FIVE });
+  test('an arrow straight down can be repeated ten times', async (t) => {
+    const { p } = await open(t);
+    await p.mouse.move(200, 400);
+    await p.mouse.down();
+    await p.mouse.move(200, 500, { steps: 10 });
+    await p.waitForTimeout(620);
+    await p.mouse.up();
+    await p.locator('#quick button', { hasText: /^Arrow$/ }).click();
+    await around(p, 140, 340, 260, 560);
+    await p.locator('#quick button', { hasText: 'Repeat' }).click();
+    for (let i = 0; i < 7; i++) await p.click('[aria-label="More: How many"]');
+    await press(p, /^Keep$/);
+    await has(p, 10);
+    const x = (await first(p)).map((s) => s.a[0]);
+    for (let i = 1; i < 10; i++) assert.ok(Math.abs(x[i] - x[i - 1] - (x[1] - x[0])) < 1e-6);
+  });
+  test('a group is picked with one tap and moves as one, until it is taken apart', async (t) => {
+    const { p } = await open(t);
+    await ring(p, 200, 400, 40);
+    await ring(p, 200, 400, 12, false); // ink inside
+    await ring(p, 420, 400, 40);
+    await ring(p, 800, 400, 40); // not in the group
+    await around(p, 120, 320, 500, 480);
+    const loose = await first(p);
+    await p.locator('#quick button', { hasText: /^Group$/ }).click();
+    await until(async () => (await first(p)).filter((s) => s.g).length === 3);
+    // It is still a group after a reload.
+    await p.reload();
+    await p.locator('#main .paper').first().click();
+    await p.locator('#bar .go').waitFor();
+    await p.waitForTimeout(400);
+    const was = await first(p);
+    await p.touchscreen.tap(420, 400);
+    await p.locator('#quick button', { hasText: 'Ungroup' }).waitFor();
+    await p.click('[aria-label="Lasso"]');
+    await p.mouse.move(300, 400); // between the two circles
+    await p.mouse.down();
+    await p.mouse.move(300, 500, { steps: 6 });
+    await p.mouse.up();
+    await until(async () => (await first(p))[0].y !== was[0].y);
+    const now = await first(p),
+      dy = now[0].y - was[0].y;
+    assert.ok(dy > 80);
+    assert.ok(Math.abs(now[1].pts[1] - was[1].pts[1] - dy) < 0.11);
+    assert.ok(Math.abs(now[2].y - was[2].y - dy) < 1e-6);
+    assert.deepEqual(now[3], was[3]);
+    // A loop around one of them takes all.
+    await p.touchscreen.tap(800, 800);
+    await p.locator('#quick').waitFor({ state: 'hidden' });
+    await around(p, 340, 420, 500, 580);
+    await p.locator('#quick button', { hasText: 'Ungroup' }).click();
+    await until(async () => (await first(p)).every((s) => !('g' in s)));
+    assert.equal((await first(p)).length, loose.length);
+    await p.click('#bar [aria-label="Undo"]');
+    await until(async () => JSON.stringify(await first(p)) === JSON.stringify(now));
+    await p.locator('#quick button', { hasText: 'Ungroup' }).waitFor();
+  });
+  test('Keep and change: the drawing stays, and Claude changes that one', async (t) => {
+    const { p, asked } = await open(t, {
+      answer: (_p, _s, n) =>
+        n === 1
+          ? FIVE
+          : n === 2
+            ? '{"say":"Which one?","steps":[]}'
+            : // the list is sorted from left to right: a circle and its number, five times
+              JSON.stringify({ say: 'Now four.', steps: [{ do: 'remove', at: ['i9', 'i10'] }] }),
+    });
     await two(p);
     const was = JSON.stringify(await first(p));
     await send(p, 'make five');
-    await press(p, 'Change it');
-    await p.fill('#panel textarea', 'number them too');
+    await press(p, 'Keep and change');
+    await has(p, 10);
+    const kept = JSON.stringify(await first(p));
+    await p.locator('#panel', { hasText: 'in your note now' }).waitFor();
+    await press(p, 'Close'); // to change it by hand
+    await p.locator('#quick button', { hasText: 'Group' }).waitFor();
+    await p.click('#bar [aria-label="Undo"]');
+    await until(async () => JSON.stringify(await first(p)) === was);
+
+    await around(p, 120, 320, 400, 480);
+    asked.length = 0; // Claude starts over
+    await send(p, 'make five');
+    await press(p, 'Keep and change');
+    await has(p, 10);
+    await p.fill('#panel textarea', 'one less');
     await press(p, 'Send');
-    await p.locator('#panel button', { hasText: 'Keep' }).waitFor();
-    assert.match(asked[1].prompt, /make five/);
-    assert.match(asked[1].prompt, /number them too/);
-    assert.match(asked[1].prompt, /Five circles, numbered/);
+    await press(p, 'Change it'); // it asked something back
+    await p.fill('#panel textarea', 'the last');
+    await press(p, 'Send');
+    await p.locator('#panel', { hasText: 'Now four.' }).waitFor();
+    assert.equal((asked[1].prompt.match(/"yours":true/g) ?? []).length, 8);
+    assert.equal((asked[2].prompt.match(/"yours":true/g) ?? []).length, 8);
+    assert.match(asked[2].prompt, /make five[^]*one less[^]*the last/);
+    assert.equal((await first(p)).length, 10, 'only shown');
+    await press(p, 'Cancel');
+    assert.equal((await first(p)).length, 10, 'the first drawing is still there');
+    await p.click('#bar [aria-label="Undo"]');
+    await until(async () => JSON.stringify(await first(p)) === was);
+    assert.equal(JSON.parse(kept).length, 10);
+  });
+  test('a change that is kept is one undo of its own', async (t) => {
+    const { p } = await open(t, {
+      answer: (_p, _s, n) =>
+        n === 1 ? FIVE : '{"say":"Now four.","steps":[{"do":"remove","at":["i9","i10"]}]}',
+    });
+    await two(p);
+    await send(p, 'make five');
+    await press(p, 'Keep and change');
+    await has(p, 10);
+    const kept = JSON.stringify(await first(p));
+    await p.fill('#panel textarea', 'one less');
+    await press(p, 'Send');
+    await p.locator('#panel', { hasText: 'Now four.' }).waitFor();
+    await p.locator('#panel button', { hasText: /^Keep$/ }).click();
+    await has(p, 8);
+    await p.click('#bar [aria-label="Undo"]');
+    await until(async () => JSON.stringify(await first(p)) === kept, 'the same order again');
+  });
+  test('Cancel and Undo leave the page as it was', async (t) => {
+    const { p } = await open(t, { answer: () => FIVE });
+    await two(p);
+    const was = JSON.stringify(await first(p));
+    await send(p, 'make five');
     await press(p, 'Cancel');
     await p.waitForTimeout(300);
     assert.equal(JSON.stringify(await first(p)), was);
     await send(p, 'again');
-    await p.locator('#panel button', { hasText: 'Keep' }).waitFor();
+    await p.locator('#panel button', { hasText: /^Keep$/ }).waitFor();
     await p.click('#bar [aria-label="Undo"]');
     await p.locator('#panel').waitFor({ state: 'hidden' });
     assert.equal(JSON.stringify(await first(p)), was, 'Undo only took back the preview');
     await send(p, 'and again');
-    await p.locator('#panel button', { hasText: 'Keep' }).waitFor();
+    await p.locator('#panel button', { hasText: /^Keep$/ }).waitFor();
     await p.click('.back-to');
     await p.locator('#main .paper').first().waitFor();
     assert.equal(JSON.stringify(await first(p)), was, 'leaving without Keep keeps nothing');
@@ -286,7 +397,7 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await ring(p, 600, 700, 50, false);
     await has(p, 3);
     done(FIVE);
-    await press(p, 'Keep');
+    await press(p, /^Keep$/);
     await has(p, 11);
     assert.equal((await first(p)).filter((s) => s.tool === 'pen').length, 1);
   });

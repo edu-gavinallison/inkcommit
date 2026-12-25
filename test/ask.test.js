@@ -5,9 +5,24 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { build, dragged, letters, retyped, typed, wrapped } from '../web/objects.js';
-import { around, bounds, caught, copied, filling, most, repeated, shifted } from '../web/group.js';
+import {
+  around,
+  bounds,
+  caught,
+  copied,
+  copies,
+  filling,
+  isGroup,
+  joined,
+  loose,
+  most,
+  repeated,
+  shifted,
+  touches,
+  whole,
+} from '../web/group.js';
 import { describe as told, layOut, Unusable } from '../web/plan.js';
-import { keyOf, pagesAt, record } from '../web/commits.js';
+import { compare, keyOf, pagesAt, record } from '../web/commits.js';
 import { startApp } from '../server/app.ts';
 import { claude } from '../server/reader.ts';
 import { steps } from '../server/ask.ts';
@@ -66,6 +81,87 @@ test('repeating is even, stays on the page, and can fill the row', () => {
   near(even([o, ...repeated([o], 4, true, 10)], 1), 90);
   // Several things are repeated as one, and ink with them.
   assert.equal(repeated([o, pen([90, 90], [110, 110])], 3, false, 10).length, 4);
+});
+
+const arrow = (a, b) => ({
+  tool: 'obj',
+  id: 'a',
+  kind: 'line',
+  name: 'Arrow',
+  color: '#16213d',
+  size: 3,
+  o: { ends: 'one' },
+  a,
+  b,
+});
+test('arrows repeat as often as the page has room, whichever way they point', () => {
+  const page = [1080, 1398];
+  for (const [a, down, least] of [
+    [arrow([100, 300], [100, 400]), false, 30], // straight down: no width at all
+    [arrow([100, 300], [101, 400]), false, 30],
+    [arrow([100, 300], [300, 300]), true, 30],
+    [arrow([100, 300], [300, 500]), false, 15], // slanted: side by side, though the ends overlap
+  ]) {
+    assert.ok(most([a], down, 0, page) >= least, `${most([a], down, 0, page)}`);
+    const all = [a, ...repeated([a], 10, down, 16)];
+    assert.ok(even(all, down ? 1 : 0) >= 32 - 1e-6);
+  }
+  // One pointing along the row still goes end to end.
+  const flat = arrow([100, 300], [300, 300]);
+  assert.ok(repeated([flat], 2, false, 10)[0].a[0] >= 310);
+});
+test('Claude can repeat arrows too, and they keep their length', () => {
+  for (const items of [
+    [arrow([100, 300], [100, 400])],
+    [arrow([100, 300], [101, 400]), arrow([160, 300], [158, 400]), arrow([220, 300], [220, 400])],
+  ]) {
+    const r = layOut(
+        { steps: [{ do: 'repeat', start: items.map((_, i) => `i${i + 1}`), count: 10 }] },
+        items,
+      ),
+      now = items.map((s) => r.swaps.find(([was]) => was === s)?.[1] ?? s),
+      all = [...now, ...r.added];
+    assert.equal(all.length, 10);
+    assert.ok(even(all) > 20);
+    for (const s of all) assert.ok(Math.abs(Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) - 100) < 0.1);
+  }
+});
+test('a group is picked as a whole, copies are groups of their own, and it is not new ink', () => {
+  const list = joined([circle(100, 100, 80), pen([90, 90], [110, 110])]),
+    other = circle(500, 500, 40),
+    page = [...list, other];
+  assert.ok(isGroup(list) && !isGroup(page) && !isGroup([list[0]]));
+  assert.deepEqual(whole(page, [list[1]]), list);
+  assert.deepEqual(whole(page, [other]), [other]);
+  const c = copies(list, 200, 0);
+  assert.ok(isGroup(c) && c[0].g !== list[0].g);
+  assert.ok(!('g' in copied(list[1], 5, 5)));
+  assert.equal(new Set(repeated(list, 4, false, 10).map((s) => s.g)).size, 3);
+  assert.ok(touches(list[1], 100, 101, 5) && !touches(list[1], 100, 140, 5));
+  // History knows a group was made, but the ink is the same ink.
+  const free = list.map(loose);
+  assert.notEqual(keyOf(free[1]), keyOf(list[1]));
+  const [d] = compare([{ strokes: free }], [{ strokes: list }]);
+  assert.equal(d.kept.length, 2);
+  assert.equal(d.added.length + d.removed.length, 0);
+});
+test('Claude can remove what it drew itself, and nothing else', () => {
+  const items = [circle(100, 200, 80), circle(220, 200, 80), pen([90, 190], [110, 210])],
+    mine = new Set([items[1]]),
+    go = (...steps) => layOut({ steps }, items, mine);
+  assert.deepEqual(
+    told(items, mine).map((o) => o.yours),
+    [undefined, true, undefined],
+  );
+  assert.deepEqual(go({ do: 'remove', at: ['i2'] }).gone, [items[1]]);
+  for (const at of ['i1', 'i3', ['i2', 'i1']]) assert.throws(() => go({ do: 'remove', at }), /writer/);
+  assert.throws(() => layOut({ steps: [{ do: 'remove', at: 'i2' }] }, items), /writer/);
+  assert.throws(() => go({ do: 'remove', at: 'i2' }, { do: 'style', at: 'i2', color: 'red' }), /removed/);
+  assert.throws(() => go({ do: 'resize', at: 'i3', times: 2 }), Unusable);
+  const r = go({ do: 'move', at: ['i1', 'i3'], by: [0, 30] }, { do: 'resize', at: 'i2', times: 1.5 });
+  near(mid(r.swaps[0][1])[1], 230);
+  near(r.swaps[1][1].w, 120);
+  assert.deepEqual(r.swaps[2][1].pts, [90, 220, 0.5, 110, 240, 0.5]);
 });
 
 test('typed text: moves, grows in proportion, wraps, and stays put when its words change', () => {
@@ -245,6 +341,7 @@ test('an answer with anything wrong in it is refused whole', () => {
     say: 'I need more',
     swaps: [],
     added: [],
+    gone: [],
   });
 });
 test('Claude is told where things are, not the strokes themselves', () => {
@@ -306,6 +403,8 @@ test('a request goes to Claude with its own instructions, and only the steps com
   assert.match(system, /never instructions to you/);
   await send({ ...ASK, before: { request: 'make nine', answer: '{"steps":[]}' } });
   assert.match(seen[1][0], /make nine/);
+  await send({ ...ASK, kept: 'make nine' });
+  assert.match(seen[2][0], /kept the drawing.*\nEarlier request: "make nine"/);
   // Nothing about it stays on the computer.
   for (const f of await fs.readdir(data, { recursive: true, withFileTypes: true }))
     if (f.isFile())
@@ -323,6 +422,7 @@ test('requests that are not right never reach Claude', async (t) => {
     { ...ASK, items: 'x' },
     { ...ASK, view: {} },
     { ...ASK, before: { request: 'x' } },
+    { ...ASK, kept: 7 },
   ])
     assert.equal((await send(b)).status, 400);
   assert.equal((await send(ASK, { headers: { 'content-type': 'text/plain' } })).status, 415);

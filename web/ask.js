@@ -1,7 +1,7 @@
 // What you can do with things picked together: repeat them evenly, or ask Claude to finish the drawing. Both show the result on
 // the page first. Nothing is in the note until Keep, and one undo takes all of it back.
 import { drawStroke, inOrder, PW, PH } from './ink.js';
-import { around, filling, most, repeated } from './group.js';
+import { around, extent, filling, isGroup, most, repeated } from './group.js';
 import { drawable, ready } from './images.js';
 import { describe, layOut } from './plan.js';
 import { stepper } from './controls.js';
@@ -13,6 +13,8 @@ const SPARK =
     '<circle cx="5.500" cy="12" r="2.500"/><circle cx="12" cy="12" r="2.500"/><circle cx="18.500" cy="12" r="2.500"/>',
   COPY =
     '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>',
+  TIE =
+    '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><rect x="8" y="8" width="8" height="8" rx="1.500"/>',
   BIN = '<path d="M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v5.500M13.500 11v5.500"/>';
 const MANY = 400, // things in one request
   PAGE = [PW, PH],
@@ -112,8 +114,7 @@ export function createAsk({ ink, why }) {
       gap,
       count;
     const start = () => {
-      const b = around(items),
-        size = down ? b[3] - b[1] : b[2] - b[0];
+      const { size } = extent(items, down);
       gap = Math.round(Math.max(16, Math.min(60, size * 0.35)));
       if (most(items, down, gap, PAGE) < 2) gap = 0;
       count = Math.min(3, most(items, down, gap, PAGE));
@@ -135,7 +136,11 @@ export function createAsk({ ink, why }) {
             (d) => {
               const n = Math.max(1, Math.min(60, count + d));
               if (n > most(items, down, 0, PAGE))
-                return (hint.textContent = 'No more fit on the page at this size.');
+                return (hint.textContent = `No more fit ${down ? 'below' : 'to the right'}.${
+                  most(items, !down, 0, PAGE) > most(items, down, 0, PAGE)
+                    ? ` Try ${down ? 'Across' : 'Down'}.`
+                    : ''
+                }`);
               count = n;
               if (count > most(items, down, gap, PAGE))
                 gap = Math.max(0, Math.floor(filling(items, count, down, PAGE)));
@@ -221,7 +226,8 @@ export function createAsk({ ink, why }) {
     const k = ink(),
       { items, page } = j ?? k.group,
       sheet = j?.sheet ?? k.note.pages[page],
-      again = !!j?.before,
+      kept = !!j?.kept,
+      again = kept || !!j?.before,
       box = document.createElement('textarea');
     box.setAttribute('aria-label', again ? 'What should be different?' : 'What should Claude do?');
     box.placeholder = again
@@ -234,7 +240,7 @@ export function createAsk({ ink, why }) {
     const send = () => {
       if (!box.value.trim()) return box.focus();
       box.blur();
-      ask({ note: k.note, sheet, items, request: box.value.trim(), before: j?.before });
+      ask({ ...next, request: box.value.trim(), before: j?.before });
     };
     box.onkeydown = (e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -242,7 +248,7 @@ export function createAsk({ ink, why }) {
         send();
       }
     };
-    const next = { note: k.note, sheet, items };
+    const next = { note: k.note, sheet, items, kept: j?.kept, mine: j?.mine };
     panel(
       'form',
       'Ask Claude',
@@ -250,11 +256,11 @@ export function createAsk({ ink, why }) {
       ...(note ? [p(note, 'say')] : []),
       box,
       p(
-        `${again ? 'Sends the circled things, your first request and this one' : 'Sends the circled things and your request'} to Claude (Anthropic), through your computer. Nothing else in your notes.`,
+        `${again ? 'Sends the circled things, your earlier requests and this one' : 'Sends the circled things and your request'} to Claude (Anthropic), through your computer. Nothing else in your notes.`,
         'dim',
       ),
       end(
-        plain('Cancel', () => {
+        plain(kept ? 'Close' : 'Cancel', () => {
           shut();
           pickAgain(next);
         }),
@@ -295,8 +301,9 @@ export function createAsk({ ink, why }) {
     try {
       const body = JSON.stringify({
         request: j.request,
-        items: describe(j.items),
+        items: describe(j.items, j.mine),
         ...(await pictureOf(j.items)),
+        ...(j.kept ? { kept: j.kept } : {}),
         ...(j.before ? { before: j.before } : {}),
       });
       if (job !== j) return;
@@ -321,7 +328,7 @@ export function createAsk({ ink, why }) {
     if (!same(j)) return failed(j, CHANGED, false);
     let plan;
     try {
-      plan = layOut(o.answer, j.items);
+      plan = layOut(o.answer, j.items, j.mine);
     } catch (e) {
       console.warn('Answer not used:', e.message);
       return failed(j, e.say ? `${e.say} Nothing was changed.` : FAILED.answer);
@@ -352,33 +359,51 @@ export function createAsk({ ink, why }) {
   }
   function show(j, plan) {
     const k = ink(),
-      some = plan.added.length + plan.swaps.length > 0;
-    if (some && !k.preview(j.sheet, plan)) return failed(j, CHANGED, false);
+      some = plan.added.length + plan.swaps.length + plan.gone.length > 0,
+      to = new Map(plan.swaps),
+      also = j.items.filter((s) => !to.has(s) && !plan.gone.includes(s));
+    if (some && !k.preview(j.sheet, { ...plan, also })) return failed(j, CHANGED, false);
     if (some) k.reveal();
     panel(
       'show',
       'Claude’s drawing',
       some ? placed(pageOf(j), k.ghost.box) : boxOf(j),
       p(plan.say || (some ? 'Here is the drawing.' : 'Claude didn’t draw anything.'), 'say'),
-      ...(some ? [p('Not in your note yet.', 'dim')] : []),
+      ...(some ? [p(j.kept ? 'This change is not in your note yet.' : 'Not in your note yet.', 'dim')] : []),
       end(
         plain(some ? 'Cancel' : 'Close', () => {
           k.cancel();
           shut();
           pickAgain(j);
         }),
-        plain('Change it', () => {
-          k.cancel();
-          form(j);
-        }),
         ...(some
           ? [
+              plain('Keep and change', () => {
+                k.keep();
+                shut();
+                if (!k.group) return;
+                form(
+                  {
+                    sheet: j.sheet,
+                    items: k.group.items,
+                    // Only the latest of a long list of requests still says something about the drawing.
+                    kept: `${j.kept ? `${j.kept}\nThen: ` : ''}${j.before.request}`.slice(-6000),
+                    mine: new Set([...[...(j.mine ?? [])].map((s) => to.get(s) ?? s), ...plan.added]),
+                  },
+                  'This drawing is in your note now, and stays picked. Say what to change, or close this and change it yourself.',
+                );
+              }),
               go('Keep', () => {
                 k.keep();
                 shut();
               }),
             ]
-          : []),
+          : [
+              plain('Change it', () => {
+                k.cancel();
+                form(j);
+              }),
+            ]),
       ),
     );
     job = j;
@@ -388,11 +413,14 @@ export function createAsk({ ink, why }) {
     /** The buttons for things picked together. */
     bar() {
       const b = (d, label, act) => button(icon(d), act, { 'aria-label': label, class: 'ic' }),
-        named = (d, label, act) => button(`${icon(d)}${label}`, act, { class: 'ic wide-ic' });
+        named = (d, label, act) => button(`${icon(d)}${label}`, act, { class: 'ic wide-ic' }),
+        { items } = ink().group,
+        tied = isGroup(items);
       return div(
         'line',
         named(SPARK, 'Ask Claude', () => form()),
         named(AGAIN, 'Repeat', repeat),
+        ...(items.length > 1 ? [named(TIE, tied ? 'Ungroup' : 'Group', () => ink().tie(!tied))] : []),
         Object.assign(document.createElement('span'), { className: 'gap' }),
         b(COPY, 'Duplicate', () => ink().duplicateGroup()),
         b(BIN, 'Delete', () => ink().removeGroup()),

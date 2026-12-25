@@ -24,6 +24,9 @@ Steps:
   An arrow at that side of each thing. For lengths that follow numbers use "values":[one for each] instead of length; the biggest gets "longest" (110 if left out).
 {"do":"connect","from":"a","to":"row[0]","ends":"one"|"both"|"none","color":...}
   A line between two things, from edge to edge. A place [x,y] works too.
+{"do":"move","at":["i4"],"by":[0,30]} moves things by that much, right and down.
+{"do":"resize","at":["i4"],"times":1.5} makes things bigger or smaller around their own middle. Writing inside has to be named too.
+{"do":"remove","at":["i4","i5"]} takes away things marked "yours", which you drew earlier. Nothing else can be removed.
 
 color: "navy","blue","cyan","red","light red","green","light green". Left out it is navy.
 fill: "yellow","cyan","pink","blue","green","red", or "none".
@@ -31,8 +34,10 @@ fill: "yellow","cyan","pink","blue","green","red", or "none".
 Rules:
 - Use repeat, at and next_to instead of working out places. Use x and y only when nothing else fits.
 - Do only what the request asks. Don't draw again what is already there: if the first things already have writing inside, add text only to the others.
-- Things of kind "pen stroke" or "highlighter stroke" can't be styled. They can be repeated, labelled and pointed at.
-- You can't remove things. If that is needed, say so.
+- Things of kind "pen stroke" or "highlighter stroke" can't be styled or resized. They can be repeated, moved, labelled and pointed at.
+- You can only remove things marked "yours". If something else should go, say so.
+- What was removed can't be used in other steps.
+- Labels and arrows outside a shape don't move along with it. If shapes move or change size, move those too, or remove yours and add them again.
 - When one thing needs another look than the rest, use separate steps with separate parts, such as ["row[0-2]","row[4-9]"].
 - Write numbers and words exactly as the writer does.`;
 
@@ -41,6 +46,7 @@ type Ask = {
   picture: string;
   view: { left: number; top: number; right: number; bottom: number };
   items: unknown[];
+  kept?: string; // earlier requests, when what came of them is on the page now
   before?: { request: string; answer: string };
 };
 const text = (v: unknown, max: number) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
@@ -54,6 +60,7 @@ export function isAsk(b: any): b is Ask {
     Array.isArray(b.items) &&
     b.items.length > 0 &&
     JSON.stringify(b.items).length < 200_000 &&
+    (b.kept === undefined || text(b.kept, LONGEST * 5)) &&
     (b.before === undefined || (text(b.before?.request, LONGEST * 5) && text(b.before.answer, 60_000)))
   );
 }
@@ -73,7 +80,7 @@ export async function askClaude(run: Run, b: Ask, limit: number, gone: AbortSign
     prompt = `The picture shows the page from x ${left} to ${right} and y ${top} to ${bottom}.
 The circled things:
 ${JSON.stringify(b.items)}
-${b.before ? `\nYou already answered an earlier request about these same things. Nothing of it was kept, so answer again in full, with the change.\nEarlier request: ${JSON.stringify(b.before.request)}\nYour earlier answer: ${b.before.answer}\n` : ''}
+${b.kept ? `\nThe writer kept the drawing you made for an earlier request. It is on the page now, among the circled things. Change that drawing: answer only with steps for what should be different, and leave the rest alone.\nEarlier request: ${JSON.stringify(b.kept)}\n` : ''}${b.before ? `\nYou already answered an earlier request about these same things. Nothing of it was kept, so answer again in full, with the change.\nEarlier request: ${JSON.stringify(b.before.request)}\nYour earlier answer: ${b.before.answer}\n` : ''}
 The request: ${JSON.stringify(b.request)}`;
   const failed = (why: Why) => ({ why, answer: undefined });
   let said: string;
