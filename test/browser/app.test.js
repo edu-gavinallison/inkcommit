@@ -335,6 +335,8 @@ describe('the app', { concurrency: 4 }, () => {
     await write(p);
     await line(p, 300);
     await commit(p, { title: 'A long title about regression, matrices and everything around them' });
+    await p.locator('.form').waitFor();
+    await p.click('#show');
     await reopen(p);
     const [name, zoom] = await Promise.all(['#bar .name', '#zoom'].map((s) => p.locator(s).boundingBox()));
     assert.ok(name.x + name.width <= zoom.x);
