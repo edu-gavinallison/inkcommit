@@ -679,13 +679,7 @@ test('every commit becomes a real git commit; filing moves it; deleting removes 
     a = device(m),
     n = a.make('draft', '../../Café & Plans'),
     git = (...x) => execFileSync('git', ['-C', path.join(m.data, 'git'), ...x], { encoding: 'utf8' }).trim(),
-    log = () => {
-      try {
-        return git('log', '--format=%s').split('\n');
-      } catch {
-        return [];
-      }
-    };
+    log = () => gitLog(m);
   a.commit(n, '-m "$(touch x)"');
   await a.go();
   await until(() => log().length === 1 && log()[0]);
@@ -740,10 +734,7 @@ test('writing on while Claude reads does not lose a git commit', async (t) => {
     }),
     a = device(m),
     n = a.make('draft', 'Pots'),
-    log = () =>
-      execFileSync('git', ['-C', path.join(m.data, 'git'), 'log', '--all', '--format=%s'], {
-        encoding: 'utf8',
-      }).trim();
+    log = () => gitLog(m).join('\n');
   a.commit(n);
   await a.go();
   await until(() => answerNow);
@@ -762,6 +753,74 @@ test('writing on while Claude reads does not lose a git commit', async (t) => {
   answerNow();
   await until(() => log().startsWith('Pots: Add a line'));
   assert.equal(log().split('\n').length, 3);
+});
+const gitLog = (m) => {
+  try {
+    const o = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    return execFileSync('git', ['-C', path.join(m.data, 'git'), 'log', '--format=%s'], o)
+      .trim()
+      .split('\n');
+  } catch {
+    return []; // nothing committed yet
+  }
+};
+test('a commit git could not take is tried again, not skipped', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const m = await mac(t, { settings: { ai: false, git: true } }),
+    a = device(m),
+    n = a.make('draft', 'Pots'),
+    lock = path.join(m.data, 'git', '.git', 'index.lock');
+  a.commit(n, 'One');
+  await a.go();
+  await until(() => gitLog(m).length === 1);
+  await fs.writeFile(lock, '');
+  a.write(n);
+  a.commit(n, 'Two');
+  await a.go();
+  await until(() => console.error.mock.callCount() > 0);
+  await fs.rm(lock);
+  a.write(n);
+  a.commit(n, 'Three');
+  await a.go();
+  await until(() => gitLog(m).length === 3);
+  assert.deepEqual(gitLog(m), ['Pots: Three', 'Pots: Two', 'Pots: One']);
+});
+test('git uses the title you gave a note, never one Claude only suggested', async (t) => {
+  const m = await mac(t, { settings: { ai: true, git: true } }),
+    a = device(m),
+    n = a.make();
+  a.commit(n);
+  await a.go();
+  await until(() => gitLog(m).length === 1);
+  assert.equal(m.store.index.get(n.id).read.guess.title, 'Eigenvectors');
+  assert.deepEqual(gitLog(m), ['Untitled: First version']);
+});
+test('a commit made while Claude reads the one before keeps that message in git', async (t) => {
+  let answerNow;
+  const m = await mac(t, {
+      settings: { ai: true, git: true },
+      run: () => new Promise((ok) => (answerNow = () => ok(answer({ change: 'Add a line' })))),
+    }),
+    a = device(m),
+    n = a.make('draft', 'Pots');
+  a.commit(n);
+  await a.go();
+  await until(() => answerNow);
+  answerNow();
+  await until(() => gitLog(m).length === 1);
+  answerNow = null;
+  a.write(n);
+  a.commit(n);
+  await a.go();
+  await until(() => answerNow);
+  a.write(n);
+  a.commit(n, 'Mine');
+  await a.go();
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(gitLog(m).length, 1, 'it waits for the answer');
+  answerNow();
+  await until(() => gitLog(m).length === 2);
+  assert.equal(gitLog(m)[0], 'Pots: Add a line');
 });
 test('folder names are safe whatever a note is called', () => {
   assert.equal(slug('../..//etc'), 'etc');

@@ -41,7 +41,7 @@ const headOf = (title: string, n: Partial<Doc>) =>
 export async function startMirror(
   store: Store,
   dir: string,
-  { ai = () => false as boolean, log = console.error } = {},
+  { ai = () => false as boolean, log = console.error, wait = 60e3 } = {},
 ) {
   const repo = path.join(dir, 'git'),
     file = path.join(dir, 'mirror.json');
@@ -64,13 +64,14 @@ export async function startMirror(
           ...args,
         ],
         { env: at ? { ...env, GIT_AUTHOR_DATE: `@${Math.floor(at / 1000)} ${zone(at)}` } : env },
-        (e, out, err) => (e ? no(new Error(err || e.message)) : ok(out)),
+        (e, out, err) => (e ? no(Object.assign(new Error(err || e.message), { code: e.code })) : ok(out)),
       ),
     );
   let have: Have = {},
     busy = false,
     again = false,
     stopped = false,
+    retry: NodeJS.Timeout | undefined,
     idle: Promise<void> = Promise.resolve();
   await fs.mkdir(repo, { recursive: true });
   try {
@@ -86,11 +87,14 @@ export async function startMirror(
   } catch {
     /* first run */
   }
-  const save = async (message: string, at?: number) => {
+  /** `now` is written down only once git has the commit, so one that fails is tried again. */
+  const save = async (id: string, now: Have[string] | undefined, message: string, at?: number) => {
     await git(['add', '-A']);
     // A version always gets its commit, even one whose pictures came out the same.
     if (at || (await git(['status', '--porcelain'])).trim())
       await git(['commit', '-q', '--allow-empty', '-m', message], at);
+    if (now) have[id] = now;
+    else delete have[id];
     await writeSafely(file, JSON.stringify(have));
   };
 
@@ -99,12 +103,11 @@ export async function startMirror(
       if (stopped) return;
       const n = e.info,
         commits = n.commits ?? [],
-        title = n.title || e.read?.guess?.title || 'Untitled';
+        title = n.title || 'Untitled'; // Claude's title is only a suggestion until it is accepted
       if (e.purged || n.state === 'gone') {
         if (have[id]) {
           await fs.rm(path.join(repo, have[id].at), { recursive: true, force: true });
-          delete have[id];
-          await save(`Delete "${n.title || 'a note'}"`);
+          await save(id, undefined, `Delete "${n.title || 'a note'}"`);
         }
         continue;
       }
@@ -131,7 +134,9 @@ export async function startMirror(
           skipped.push(messageOf(c) || 'Update');
           continue;
         }
-        if (i === commits.length - 1 && ai() && !read) break; // Claude's words and message come first
+        // Claude's words and message come first
+        const beingRead = e.read?.ink === c.ink && e.read.status === 'reading';
+        if (ai() && !read && (beingRead || i === commits.length - 1)) break;
         const pages = await store.picturesOf(id, c);
         if (!pages) break;
         await move();
@@ -139,9 +144,9 @@ export async function startMirror(
         await fs.mkdir(to, { recursive: true });
         for (const [k, p] of pages.entries()) await fs.writeFile(path.join(to, `page-${k + 1}.jpg`), p);
         await fs.writeFile(note, [head, read?.text].filter(Boolean).join('\n\n') + '\n');
-        have[id] = { commit: c.id, at, head };
         const also = skipped.length ? `\n\nAlso:\n${skipped.map((x) => `- ${x}`).join('\n')}` : '';
-        await save(`${title}: ${messageOf(c) || (i ? 'Update' : 'First version')}${also}`, c.at);
+        const message = `${title}: ${messageOf(c) || (i ? 'Update' : 'First version')}${also}`;
+        await save(id, { commit: c.id, at, head }, message, c.at);
         skipped = [];
       }
 
@@ -150,11 +155,21 @@ export async function startMirror(
       const moved = path.dirname(h.at) !== path.dirname(at),
         renamed = h.at !== at;
       await move();
-      const old = await fs.readFile(note, 'utf8').catch(() => '');
-      if (h.head !== undefined && old.startsWith(h.head))
-        await fs.writeFile(note, [head, old.slice(h.head.length).trim()].filter(Boolean).join('\n\n') + '\n');
-      have[id] = { ...h, at, ...(h.head === undefined ? {} : { head }) };
+      const old = await fs.readFile(note, 'utf8').catch(() => ''),
+        asRead = !e.read || e.read.ink === commits.find((c) => c.id === h.commit)?.ink;
+      // A note.md from an older version of the app has no known top, so it is written again if its words are known.
+      const words =
+        h.head === undefined
+          ? asRead
+            ? (e.read?.text ?? '')
+            : null
+          : old.startsWith(h.head)
+            ? old.slice(h.head.length).trim()
+            : null;
+      if (words !== null) await fs.writeFile(note, [head, words].filter(Boolean).join('\n\n') + '\n');
       await save(
+        id,
+        { ...h, at, head },
         moved
           ? `Move "${title}" to ${where}`
           : renamed
@@ -178,7 +193,9 @@ export async function startMirror(
           await round();
         } while (again && !stopped);
       } catch (e) {
-        log(`Git copy: ${(e as Error).message}`);
+        log(`Git copy, trying again in a minute: ${(e as Error).message}`);
+        clearTimeout(retry);
+        retry = setTimeout(poke, wait).unref();
       } finally {
         busy = false;
       }
@@ -190,6 +207,7 @@ export async function startMirror(
     repo,
     stop: async () => {
       stopped = true;
+      clearTimeout(retry);
       await idle;
     },
   };
