@@ -49,9 +49,13 @@ const write = (s, n, done) => {
   s.get(id).onsuccess = (e) => {
     const now = e.target.result,
       mine = n.stamp !== seen.get(id); // changed here since the last save
-    if (seen.has(id) && now?.stamp !== seen.get(id) && now?.stamp !== n.stamp) {
-      if (!mine) return; // the other tab is ahead, and nothing here is lost
-      if (now) split(n, now);
+    if (now?.stamp !== seen.get(id) && now?.stamp !== n.stamp) {
+      if (seen.has(id) && !mine) return; // the other tab is ahead, and nothing here is lost
+      if (now) {
+        done.push([id, now.stamp]);
+        if (!seen.has(id)) return; // another tab already has this note, maybe with newer ink: a change here will keep both
+        split(n, now);
+      }
     }
     s.put(n);
     done.push([n.id, n.stamp]);

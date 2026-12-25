@@ -262,6 +262,12 @@ describe('the app', { concurrency: 4 }, () => {
     await back(b);
     await has(b, '[[2],[3]]');
     assert.match(await b.locator('#main').innerText(), /other version/);
+    const theirs = b.locator('#main .card', { hasNotText: 'other version' }).locator('.paper');
+    await theirs.click();
+    await b.locator('#bar .go').waitFor();
+    await line(b, 460);
+    await back(b);
+    await has(b, '[[2],[4]]'); // and it stays at two
     await start();
     await b.reload();
     await until(async () => (await (await fetch(url + '/api/notes')).json()).notes.length === 2);
