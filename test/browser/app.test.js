@@ -330,6 +330,15 @@ describe('the app', { concurrency: 4 }, () => {
     await commit(p);
     await p.locator('.say', { hasText: 'isn’t signed in' }).waitFor();
   });
+  test('a long title never covers the buttons beside it', async (t) => {
+    const { p } = await open(t, { size: { width: 820, height: 1180 } });
+    await write(p);
+    await line(p, 300);
+    await commit(p, { title: 'A long title about regression, matrices and everything around them' });
+    await reopen(p);
+    const [name, zoom] = await Promise.all(['#bar .name', '#zoom'].map((s) => p.locator(s).boundingBox()));
+    assert.ok(name.x + name.width <= zoom.x);
+  });
   test('a phone-size window: nothing is cut off', async (t) => {
     const { p } = await open(t, {
       size: { width: 390, height: 844 },
