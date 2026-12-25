@@ -1,7 +1,7 @@
 // The Insert menu: ready-made graphs and tables, and templates of your own.
 import { drawStroke } from './ink.js';
-import { INSERTS, build, asTemplate, fromTemplate, reach } from './objects.js';
-import { ask, button, div, esc, I, icon, menu, toast } from './ui.js';
+import { INSERTS, build, asTemplate, fromTemplate, reach, typed, wrapped } from './objects.js';
+import { ask, askText, button, div, esc, I, icon, menu, toast } from './ui.js';
 
 const DEFAULT = { color: '#16213d', size: 3 },
   ONDARK = { '#16213d': '#f1f5ff', '#1f5fe0': '#8ab6ff', '#cf3350': '#ff93a6', '#17805a': '#58d6ae' };
@@ -21,12 +21,24 @@ export function createInserts({ ink, extras }) {
     ellipse: 'Circle',
     rect: 'Box',
     poly: 'Triangle',
+    text: 'Text',
   };
   function saveTemplate() {
     const o = ink().sel.item;
     ask('Save as template', o.name ?? KIND[o.kind], 'Save', (name) => {
       if (saveOne(asTemplate(o, name))) toast(`Saved. Find “${name}” under Insert.`);
     });
+  }
+  /** Typed text, in the pen's color. Long lines break before the edge of the page. */
+  function type() {
+    askText('Text', '', 'Place', (s) =>
+      ink().insert((x, y) =>
+        typed(wrapped(s, 30, 860), x, y, {
+          align: 'left',
+          color: ink().tool.tool === 'pen' ? ink().tool.color : DEFAULT.color,
+        }),
+      ),
+    );
   }
   function inserts(from) {
     let shut;
@@ -98,6 +110,10 @@ export function createInserts({ ink, extras }) {
         ),
         ...own,
         ...(mine.length ? [head('Start fresh')] : []),
+        button(`${picture(typed('Text', 0, 0, { size: 60 }))}<span>Text</span>`, () => {
+          shut();
+          type();
+        }),
         ...Object.keys(INSERTS).map((name) =>
           tile(build(name, 0, 0, DEFAULT), name, (x, y) => build(name, x, y, DEFAULT)),
         ),

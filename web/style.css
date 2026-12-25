@@ -84,7 +84,8 @@ button {
   cursor: pointer;
 }
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -101,7 +102,21 @@ input {
   user-select: text;
   -webkit-appearance: none;
 }
-input::placeholder {
+textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  width: 100%;
+  resize: none;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-appearance: none;
+}
+input::placeholder,
+textarea::placeholder {
   color: var(--dim);
   opacity: 1;
 }
@@ -1064,8 +1079,9 @@ mark {
   align-self: end;
 }
 
-/* settings for the picked shape */
-#quick {
+/* settings for the picked shape, and the box for repeating and for Claude */
+#quick,
+#panel {
   position: absolute;
   z-index: 2;
   background: var(--panel);
@@ -1078,41 +1094,87 @@ mark {
   touch-action: manipulation;
   box-shadow: var(--float);
 }
-#quick .line {
+#panel {
+  right: 14px;
+  width: min(390px, calc(100vw - 20px));
+  padding: 14px;
+  gap: 8px;
+  white-space: normal;
+}
+#panel.left {
+  right: auto;
+  left: 14px;
+}
+#panel.low {
+  bottom: max(env(safe-area-inset-bottom), 50px);
+}
+#panel p.dim {
+  font-size: 15px;
+}
+#panel p:empty {
+  display: none;
+}
+#panel .end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+#panel .line {
+  flex-wrap: wrap;
+}
+#panel .step:first-child {
+  padding-left: 0;
+}
+.dab {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+#quick .line,
+#panel .line {
   display: flex;
   align-items: center;
   gap: 3px;
 }
-#quick button {
+#quick button,
+#panel button {
   min-height: 44px;
 }
-#quick .seg button {
+#quick .seg button,
+#panel .seg button {
   min-height: 40px;
 }
-#quick .step {
+#quick .step,
+#panel .step {
   display: flex;
   align-items: center;
   color: var(--dim);
   padding-left: 9px;
 }
-#quick .step b {
+#quick .step b,
+#panel .step b {
   min-width: 32px;
   text-align: center;
   color: var(--text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-#quick .step button {
+#quick .step button,
+#panel .step button {
   width: 40px;
   text-align: center;
   font-size: 22px;
   color: var(--accent);
   touch-action: none;
 }
-#quick .step button:active {
+#quick .step button:active,
+#panel .step button:active {
   background: var(--fill);
 }
-#quick .pick {
+#quick .pick,
+#panel .pick {
   padding: 0 12px;
   color: var(--dim);
 }

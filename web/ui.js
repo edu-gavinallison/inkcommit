@@ -6,6 +6,8 @@ export const icon = (d) => `<svg viewBox="0 0 24 24">${d}</svg>`;
 export const I = {
   back: '<path d="M14.5 5 7.5 12l7 7"/>',
   undo: '<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-4"/>',
+  lasso:
+    '<path d="M8.500 15.500C5.500 14.800 3.500 12.900 3.500 10.500c0-3.300 3.800-6 8.500-6s8.500 2.700 8.500 6-3.800 6-8.500 6c-.7 0-1.400-.1-2-.2" stroke-dasharray="3.200 2.800"/><circle cx="8.300" cy="16.500" r="1.800"/><path d="M8.300 18.300c.2 1.200-.4 2.200-1.800 2.700"/>',
   redo: '<path d="m16 5 4 4-4 4M20 9H10a5 5 0 0 0 0 10h4"/>',
   pen: '<path d="M4 20l1.2-4.6L16 4.6a1.9 1.9 0 0 1 2.7 0l.7.7a1.9 1.9 0 0 1 0 2.7L8.6 18.8 4 20zM14 6.5l3.5 3.5"/>',
   marker: '<path d="m9 14 8-9.5 3.5 3L13 17l-4.5.5L9 14zM8.5 17.5 6 20H3.5l3-3.5"/>',
@@ -128,11 +130,33 @@ addEventListener(
   (e) => {
     touched = e.pointerType;
     const hidden = innerHeight - (visualViewport?.height ?? innerHeight) < 100;
-    if (touched === 'touch' && hidden && e.target === document.activeElement && e.target.matches('input'))
+    if (
+      touched === 'touch' &&
+      hidden &&
+      e.target === document.activeElement &&
+      e.target.matches('input, textarea')
+    )
       e.target.blur();
   },
   true,
 );
+/** Like ask, for more than one line. */
+export function askText(title, value, label, done) {
+  const back = div('back dark');
+  back.innerHTML = `<form class="ask"><h1>${esc(title)}</h1><textarea rows="4" maxlength="2000" aria-label="${esc(title)}"></textarea><div class="end"><button type="button" class="plain">Cancel</button><button class="go">${esc(label)}</button></div></form>`;
+  const box = back.querySelector('textarea');
+  box.value = value;
+  back.querySelector('.plain').onclick = () => back.remove();
+  back.firstChild.onsubmit = (e) => {
+    e.preventDefault();
+    const v = box.value.replace(/\s+$/, '');
+    if (!v.trim()) return box.focus();
+    back.remove();
+    done(v);
+  };
+  document.body.append(back);
+  if (touched !== 'pen') box.focus();
+}
 export function ask(title, value, label, done, optional = false, most = 0) {
   const back = div('back dark');
   back.innerHTML = `<form class="ask"><h1>${esc(title)}</h1><input aria-label="${esc(title)}" autocomplete="off"><div class="end"><button type="button" class="plain">Cancel</button><button class="go">${esc(label)}</button></div></form>`;

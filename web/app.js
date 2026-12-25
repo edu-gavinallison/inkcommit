@@ -25,6 +25,7 @@ import { $, ago, ask, button, count, div, esc, hushUndo, I, icon, menu, toast } 
 import { MARKS, PENS, slider } from './controls.js';
 import { createInserts } from './inserts.js';
 import { createQuick } from './quick.js';
+import { createAsk } from './ask.js';
 import { createCheck } from './pencil-check.js';
 
 let items = [],
@@ -860,7 +861,8 @@ let ink,
   timer;
 
 const { inserts, saveTemplate } = createInserts({ ink: () => ink, extras }),
-  { quick, placeQuick } = createQuick({ ink: () => ink, saveTemplate }),
+  asker = createAsk({ ink: () => ink, why: WHY }),
+  { quick, placeQuick } = createQuick({ ink: () => ink, saveTemplate, several: asker.bar }),
   check = createCheck(() => ink);
 
 const store = (...n) =>
@@ -965,7 +967,7 @@ function soften(force) {
   if (
     (now === shownState && !force) ||
     $('#library').hidden ||
-    document.activeElement?.matches('input') ||
+    document.activeElement?.matches('input, textarea') ||
     document.querySelector('.back')
   )
     return;
@@ -1039,7 +1041,11 @@ function openNote(n) {
       if (z) z.textContent = `${Math.round(k.zoom * 100)}%`;
       placeQuick();
     },
-    onSelect: quick,
+    onSelect: (sel, dragging) => {
+      quick(sel, dragging);
+      asker.picked(sel);
+    },
+    onPreview: asker.preview,
     onFinger: () => {
       if (ink.stats.type || localStorage.getItem('finger-hint')) return;
       localStorage.setItem('finger-hint', '1');
@@ -1158,6 +1164,7 @@ async function history(n) {
   });
 }
 async function close() {
+  asker.stop();
   ink.finish();
   flush();
   const n = open,
@@ -1187,9 +1194,10 @@ async function close() {
 }
 function setTool(k) {
   kind = k;
+  if (k !== 'lasso' && ink.group) ink.select(null);
   ink.tool =
-    k === 'eraser'
-      ? { tool: k, color: '', size: size.eraser }
+    k === 'eraser' || k === 'lasso'
+      ? { tool: k, color: '', size: size[k] ?? 0 }
       : { tool: k, color: (k === 'pen' ? PENS : MARKS)[color[k]][1], size: size[k] };
   bar();
 }
@@ -1227,6 +1235,7 @@ function bar() {
       ['pen', 'Pen'],
       ['eraser', 'Eraser'],
       ['marker', 'Highlighter'],
+      ['lasso', 'Lasso'],
     ].map(([t, name]) => b(I[t], name, () => setTool(t), { class: 'tool', 'aria-pressed': kind === t })),
     gap(),
     ...list.map(([name, c], i) =>
@@ -1237,7 +1246,7 @@ function bar() {
           color[k] = i;
           if (ink.sel) {
             ink.edit({ color: c });
-            if (kind !== 'eraser') setTool(kind);
+            if (kind === 'pen' || kind === 'marker') setTool(kind);
             else bar();
           } else setTool(k);
         },
@@ -1245,18 +1254,22 @@ function bar() {
       ),
     ),
     gap(),
-    slider(
-      `${kind === 'pen' ? 'Pen' : kind === 'marker' ? 'Highlighter' : 'Eraser'} size`,
-      kind,
-      () => size[kind],
-      (v) => {
-        size[kind] = ink.tool.size = v;
-        if (ink.sel && kind !== 'eraser') ink.edit({ size: v });
-      },
-      () => (kind === 'eraser' ? '#8b93a1' : ink?.tool.color),
-      () => ink.scale,
-    ),
-    gap(),
+    ...(kind === 'lasso'
+      ? []
+      : [
+          slider(
+            `${kind === 'pen' ? 'Pen' : kind === 'marker' ? 'Highlighter' : 'Eraser'} size`,
+            kind,
+            () => size[kind],
+            (v) => {
+              size[kind] = ink.tool.size = v;
+              if (ink.sel && kind !== 'eraser') ink.edit({ size: v });
+            },
+            () => (kind === 'eraser' ? '#8b93a1' : ink?.tool.color),
+            () => ink.scale,
+          ),
+          gap(),
+        ]),
     b(I.insert, 'Insert', (e) => inserts(e.currentTarget)),
     b(I.photo, 'Add image', () => $('#photos').click()),
   );
@@ -1360,7 +1373,7 @@ $('#photos').onchange = (e) => {
   });
 };
 addEventListener('paste', (e) => {
-  if (open && !e.target.matches?.('input') && e.clipboardData.files.length) {
+  if (open && !e.target.matches?.('input, textarea') && e.clipboardData.files.length) {
     e.preventDefault();
     addImages(e.clipboardData.files);
   }
@@ -1372,6 +1385,7 @@ $('#sheet').addEventListener('drop', (e) => {
 });
 
 function commit() {
+  ink.hush(); // a drawing that is only shown isn't part of the note
   ink.finish();
   flush();
   const first = !last(open);
@@ -1471,13 +1485,14 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pagehide', pause);
 addEventListener('online', () => sync.run());
 addEventListener('keydown', (e) => {
-  const typing = e.target.matches?.('input'),
+  const typing = e.target.matches?.('input, textarea'),
     key = e.key.toLowerCase();
   if (key === 'escape') {
     const top = [...document.querySelectorAll('.back')].at(-1);
     if (top) top.remove();
     else if (!$('#commit').hidden) $('#commit').hidden = true;
-    else if (open && ink.sel) ink.select(null);
+    else if (open && asker.escape()) return;
+    else if (open && (ink.sel || ink.group)) ink.select(null);
     return;
   }
   if (!open || typing || !$('#commit').hidden || document.querySelector('.back')) return;
@@ -1485,9 +1500,10 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     if (key === 'y' || e.shiftKey) ink.redo();
     else ink.undo();
-  } else if ((key === 'delete' || key === 'backspace') && ink.sel && !ink.sel.item.locked) {
+  } else if ((key === 'delete' || key === 'backspace') && (ink.group || (ink.sel && !ink.sel.item.locked))) {
     e.preventDefault();
-    ink.removePicked();
+    if (ink.group) ink.removeGroup();
+    else ink.removePicked();
   }
 });
 
@@ -1495,7 +1511,12 @@ addEventListener('keydown', (e) => {
 let worker,
   fresh = false;
 const renew = () => {
-  if (fresh && !open && !document.querySelector('.back') && !document.activeElement?.matches('input')) {
+  if (
+    fresh &&
+    !open &&
+    !document.querySelector('.back') &&
+    !document.activeElement?.matches('input, textarea')
+  ) {
     fresh = false;
     savedAt.catch(() => {}).then(() => location.reload());
   }

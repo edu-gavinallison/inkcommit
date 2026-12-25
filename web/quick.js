@@ -1,7 +1,19 @@
 // Quick settings for the shape, graph or image that is picked on the page.
-import { CURVES, STEPS, isPerfect, isShape, perfect, reach, withSides } from './objects.js';
+import {
+  CURVES,
+  STEPS,
+  isPerfect,
+  isShape,
+  letters,
+  perfect,
+  reach,
+  retyped,
+  withSides,
+  wrapped,
+} from './objects.js';
+import { FILLS } from './plan.js';
 import { PENS, slider, stepper } from './controls.js';
-import { $, button, div, esc, icon, menu } from './ui.js';
+import { $, askText, button, div, esc, icon, menu } from './ui.js';
 
 const BOOK = '<path d="M7 4h10v16l-5-4-5 4z"/>';
 const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -15,7 +27,7 @@ const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a
 const between = (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
   pretty = (v) => String(v).replace('-', '−');
 
-export function createQuick({ ink, saveTemplate }) {
+export function createQuick({ ink, saveTemplate, several }) {
   let quickFor = '';
   function quick(sel, dragging = false) {
     const el = $('#quick');
@@ -23,6 +35,12 @@ export function createQuick({ ink, saveTemplate }) {
       el.hidden = true;
       if (!sel) quickFor = '';
       return;
+    }
+    if (sel.items) {
+      quickFor = '';
+      el.hidden = false;
+      el.replaceChildren(several());
+      return placeQuick();
     }
     const o = sel.item,
       now = () => ink().sel.item,
@@ -184,6 +202,27 @@ export function createQuick({ ink, saveTemplate }) {
             ],
           ];
         },
+        text: () => [
+          [
+            stepper(
+              'Text size',
+              () => Math.round(letters(now())),
+              (d) => {
+                const n = between(Math.round(letters(now())) + d * 2, 8, 200);
+                ink().swap(retyped(now(), now().o.s, n), 'letters');
+              },
+            ),
+            button(
+              'Edit text',
+              () =>
+                askText('Text', now().o.s, 'Done', (s) => {
+                  if (ink().sel?.item.kind === 'text' && s !== now().o.s)
+                    ink().swap(retyped(now(), wrapped(s, letters(now()), 860)));
+                }),
+              { class: 'pick' },
+            ),
+          ],
+        ],
         checklist: () => [[count('Boxes', 'n', 1, 16)]],
         line: () => [
           [
@@ -227,20 +266,40 @@ export function createQuick({ ink, saveTemplate }) {
           'aria-pressed': o.color === c,
         }),
       ),
-      b(DASH, 'Dashed', () => ink().edit({ dash: !o.dash }), !!o.dash),
     ];
-    common.push(
-      slider(
-        'Line size',
-        o.mark ? 'marker' : 'pen',
-        () => now().size,
-        (v) => ink().edit({ size: v }),
-        () => now().color,
-        () => ink().scale,
-      ),
-    );
+    if (o.kind !== 'text')
+      common.push(
+        b(DASH, 'Dashed', () => ink().edit({ dash: !o.dash }), !!o.dash),
+        slider(
+          'Line size',
+          o.mark ? 'marker' : 'pen',
+          () => now().size,
+          (v) => ink().edit({ size: v }),
+          () => now().color,
+          () => ink().scale,
+        ),
+      );
     if (isShape(o) && o.kind !== 'line')
-      common.push(b(FILL, 'Shaded', () => ink().edit({ fill: !o.fill }), !!o.fill));
+      common.push(
+        b(
+          FILL,
+          'Fill',
+          (e) =>
+            menu(
+              e.currentTarget,
+              [
+                ['None', false],
+                ['Light, in its own color', true, o.color],
+                ...Object.entries(FILLS).map(([k, c]) => [k[0].toUpperCase() + k.slice(1), c, c]),
+              ].map(([name, v, c]) => [
+                `<i class="dab" style="background:${c ?? 'none'};opacity:${v === true ? 0.3 : 1}"></i>${name}`,
+                () => ink().edit({ fill: v }),
+                { class: 'with', 'aria-pressed': (o.fill || false) === v },
+              ]),
+            ),
+          !!o.fill,
+        ),
+      );
     if (isShape(o) && o.kind !== 'line' && !isPerfect(o))
       common.push(
         button(
@@ -295,16 +354,17 @@ export function createQuick({ ink, saveTemplate }) {
   /** Above the object, where the writing hand isn't; otherwise below, otherwise at the edge of the page. */
   function placeQuick() {
     const el = $('#quick');
-    if (el.hidden || !ink()?.sel) return;
-    const b = reach(ink().sel.item),
+    const sel = ink()?.sel ?? ink()?.group;
+    if (el.hidden || !sel) return;
+    const b = sel.items ? sel.far : reach(sel.item),
       s = ink().scale,
       up = $('#sheet').offsetTop,
-      top = (b[1] + ink().sel.top - ink().sy) * s,
-      bottom = (b[3] + ink().sel.top - ink().sy) * s,
+      top = (b[1] + sel.top - ink().sy) * s,
+      bottom = (b[3] + sel.top - ink().sy) * s,
       mid = ((b[0] + b[2]) / 2 - ink().sx) * s,
       w = el.offsetWidth,
       h = el.offsetHeight,
-      room = isShape(ink().sel.item) || ink().sel.item.kind === 'image' ? 62 : 6;
+      room = sel.items ? 12 : isShape(sel.item) || sel.item.kind === 'image' ? 62 : 6;
     const y =
       top - room - h > 6
         ? top - room - h
