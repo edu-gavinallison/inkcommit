@@ -143,7 +143,15 @@ INKCOMMIT_DATA=/tmp/inkcommit-dev PORT=4341 npm start
 
 ## How this was built
 
-I came up with Inkcommit, decided how it should work, and tested it on my own iPad with an Apple Pencil. Most of the code was written with Claude Code, which is why Claude is listed as a co-author on the commits.
+I came up with Inkcommit on a cruise in the Caribbean. I was planning to take online courses in linear algebra and machine learning on my own. I wanted handwritten notes that would sync easily to my desktop computer, and older versions I could get back if I needed to redo a lesson.
+
+I planned it in a few hours over a few days, and the first version I was happy with took about a day. Most of the code was written with Claude Code, which is why Claude is listed as a co-author on the commits. I tested it on my own iPad with an Apple Pencil and sent back what didn't work.
+
+The hardest decision was whether Claude should file my notes by itself. I added an approval step, because the point of the app is to keep me organized. If Claude did all the filing, I could end up with a lot of notes and no idea where they were.
+
+Getting drawn lines to snap straight on the iPad was harder than expected. A hand trembles a little while it holds the Pencil still, and the app counted that as part of the line, so it no longer looked straight. Now the app ignores the trembling at the end and checks whether the stroke is straight overall.
+
+Separate AI reviewers also went through the project several times. One review found that ink could be lost with two tabs open. That is fixed and has its own tests.
 
 Inkcommit was built privately and published as one first commit. Changes since then are in the history.
 
