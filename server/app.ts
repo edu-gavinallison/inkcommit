@@ -136,7 +136,7 @@ export async function startApp({
     };
     await store.purge();
     const daily = setInterval(() => store.purge().catch(console.error), 864e5 / 4);
-    const server = http.createServer(async (req, res) => {
+    const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
       const send = (status: number, content: string | Uint8Array, type = 'text/plain; charset=utf-8') =>
         res
           .writeHead(status, {
@@ -299,7 +299,12 @@ export async function startApp({
           send(status, e instanceof Bad ? e.message : status === 404 ? 'Not found' : 'That didn’t work');
         }
       }
-    });
+    };
+    const busy = new Set<Promise<unknown>>(), // answers under way, so stopping never leaves one half done
+      server = http.createServer((req, res) => {
+        const p = answer(req, res).finally(() => busy.delete(p));
+        busy.add(p);
+      });
     await new Promise<void>((ok, no) => {
       server.once('error', no);
       server.listen(port, '127.0.0.1', () => ok());
@@ -322,6 +327,7 @@ export async function startApp({
         clearInterval(daily);
         server.closeAllConnections();
         await new Promise((ok) => server.close(ok));
+        await Promise.allSettled(busy);
         await lock.free();
       },
     };
