@@ -16,6 +16,7 @@ import {
   set,
   shiftBy,
 } from './objects.js';
+import { around, caught, copied, shifted, union } from './group.js';
 export const PW = 1080,
   PH = 1398,
   GAP = 18;
@@ -127,7 +128,7 @@ export function drawPaper(c, kind, y0 = 0, y1 = PH) {
 function drawPage(c, page, kind, y0, y1, x0 = 0, x1 = PW, skip = null) {
   drawPaper(c, kind, y0, y1);
   const seen = page.strokes.filter((s) => {
-    if (s === skip) return false;
+    if (skip?.has(s)) return false;
     const b = box(s);
     return b[3] >= y0 && b[1] <= y1 && b[2] >= x0 && b[0] <= x1;
   });
@@ -163,6 +164,41 @@ export function hits(s, x, y, r) {
   return false;
 }
 
+const FRAME = 14,
+  /** The frame around a group, x, y, width, height. u is one screen point. */
+  edge = (b, u) => [
+    b[0] - FRAME * u,
+    b[1] - FRAME * u,
+    b[2] - b[0] + 2 * FRAME * u,
+    b[3] - b[1] + 2 * FRAME * u,
+  ],
+  moveAt = (b, u) => [(b[0] + b[2]) / 2, b[3] + 38 * u];
+function knob(c) {
+  c.lineWidth = 2;
+  c.fillStyle = '#1660cf';
+  c.beginPath();
+  c.arc(0, 0, 14, 0, 7);
+  c.fill();
+  c.strokeStyle = '#fff';
+  c.beginPath();
+}
+function moveKnob(c) {
+  knob(c);
+  for (const [i, j] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ]) {
+    c.moveTo(0, 0);
+    c.lineTo(i * 8, j * 8);
+    c.moveTo(i * 5 - j * 3, j * 5 - i * 3);
+    c.lineTo(i * 8, j * 8);
+    c.lineTo(i * 5 + j * 3, j * 5 + i * 3);
+  }
+  c.stroke();
+}
+const inOrderOf = (list, some) => list.filter((s) => some.includes(s));
 const HOLD_MS = 480,
   MIN_ZOOM = 0.28,
   MAX_ZOOM = 4;
@@ -175,15 +211,19 @@ export class Ink {
       onSelect = () => {},
       onHold = () => {},
       onFinger = () => {},
+      onPreview = () => {},
     } = {},
   ) {
     this.onHold = onHold;
     this.onFinger = onFinger;
+    this.onPreview = onPreview;
     this.host = host;
     this.onChange = onChange;
     this.onView = onView;
     this.onSelect = onSelect;
     this.sel = null;
+    this.group = null; // several things picked with the lasso
+    this.ghost = null; // a change that is shown, but not made yet
     this.drag = null;
     this.tool = { tool: 'pen', color: '#16213d', size: 3 };
     this.live = null;
@@ -250,6 +290,7 @@ export class Ink {
   open(note) {
     this.finish();
     this.select(null);
+    this.ghost = null;
     this.note = note;
     this.undoStack = [];
     this.redoStack = [];
@@ -399,21 +440,23 @@ export class Ink {
       c.clip();
       drawPage(
         c,
-        p,
+        this.ghost?.sheet === p ? { strokes: this.ghost.list } : p,
         this.note.paper,
         from - top,
         to - top,
         left,
         left + w / k,
-        this.drag?.moved ? this.sel?.item : null,
+        this.drag?.moved ? new Set(this.group?.items ?? [this.sel?.item]) : null,
       );
       c.restore();
     });
     c.restore();
   }
   repaintStroke(pageIndex, s) {
-    const b = box(s),
-      k = this.k,
+    this.repaintBox(pageIndex, box(s));
+  }
+  repaintBox(pageIndex, b) {
+    const k = this.k,
       top = pageIndex * (PH + GAP) - this.sy;
     this.paint((top + b[1]) * k - 2, (b[3] - b[1]) * k + 5, (b[0] - this.sx) * k - 2, (b[2] - b[0]) * k + 5);
   }
@@ -435,6 +478,8 @@ export class Ink {
     if (this.live || (!finger && e.button > 0)) return;
     cancelAnimationFrame(this.glide);
     if (this.drag) return;
+    if (this.ghost && !finger) return this.onPreview('busy'); // answer first; fingers can still move the page
+    if (this.group && !this.fingers.size && this.grabs(e, finger)) return;
     if (this.sel && !this.sel.item.locked && !this.fingers.size) {
       const [x, y] = this.at(e),
         py = y - this.sel.top,
@@ -458,7 +503,7 @@ export class Ink {
         return;
       }
     }
-    const closing = !finger && !!this.sel;
+    const closing = !finger && !!(this.sel ?? this.group);
     if (!finger) this.select(null); // the Pencil writes anywhere that isn't a handle
     if (finger) {
       if (this.fingers.size < 2) this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -490,7 +535,7 @@ export class Ink {
       this.top.style.opacity = this.tool.tool === 'marker' ? 0.42 : 1;
       this.add(e);
       this.paintLive();
-      this.watchHold(e);
+      if (this.tool.tool !== 'lasso') this.watchHold(e);
     }
   }
   hold(e) {
@@ -570,6 +615,15 @@ export class Ink {
       const [x, y] = this.at(e),
         was = g.moved;
       g.moved = true;
+      if (this.group) {
+        g.by = this.held(x - g.from[0], y - this.group.top - g.from[1]);
+        if (!was) {
+          this.repaintBox(this.group.page, this.group.far);
+          this.onSelect(this.group, true);
+        }
+        this.soon();
+        return;
+      }
       g.next = dragged(g.item, g.handle, g.from, [x, y - this.sel.top], 1 / this.scale);
       if (!was) {
         this.repaintStroke(this.sel.page, g.item);
@@ -612,6 +666,7 @@ export class Ink {
       return;
     }
     for (const p of events) this.add(p);
+    if (v.stroke.tool === 'lasso') return this.soon();
     v.guess = (e.getPredictedEvents?.() ?? []).slice(0, 2).map((p) => this.at(p));
     this.watchHold(e);
     this.soon();
@@ -644,6 +699,8 @@ export class Ink {
       ];
       c.setTransform(k, 0, 0, k, Math.round(-this.sx * k), Math.round(top * k));
     };
+    if (this.ghost && !v) return this.paintGhost(c, show);
+    if (this.group && !v) return this.paintGroup(c, show);
     if (this.sel && !v) return this.paintSelection(c, show);
     if (v?.rubber) {
       // shows how big the eraser is while it's down
@@ -668,6 +725,16 @@ export class Ink {
       return;
     }
     if (!v || !v.stroke.pts.length || v.stroke.tool === 'eraser') return;
+    if (v.stroke.tool === 'lasso') {
+      this.top.style.opacity = 1;
+      show(boxOf(v.stroke), v.top - this.sy);
+      c.beginPath();
+      for (let i = 0; i < v.stroke.pts.length; i += 3) c.lineTo(v.stroke.pts[i], v.stroke.pts[i + 1]);
+      c.fillStyle = 'rgba(47,123,230,.07)';
+      c.fill();
+      this.dashes(c);
+      return;
+    }
     // A short guess of where the tip is now, drawn but never saved.
     const s = { ...v.stroke, tool: 'pen', pts: v.stroke.pts.slice() },
       p = s.pts.at(-1);
@@ -675,6 +742,52 @@ export class Ink {
     if (v.stroke.tool === 'marker') for (let i = 2; i < s.pts.length; i += 3) s.pts[i] = 0.5;
     show(boxOf(s), v.top - this.sy);
     drawStroke(c, s);
+  }
+  dashes(c) {
+    const u = 1 / this.scale;
+    c.strokeStyle = '#2f7be6';
+    c.lineWidth = 1.5 * u;
+    c.lineCap = c.lineJoin = 'round';
+    c.setLineDash([7 * u, 6 * u]);
+    c.stroke();
+    c.setLineDash([]);
+  }
+  paintGroup(c, show) {
+    const { top, box, far, items } = this.group,
+      by = this.drag?.moved ? this.drag.by : [0, 0],
+      u = 1 / this.scale,
+      pad = 60 * u;
+    this.top.style.opacity = 1;
+    show(
+      [
+        Math.min(far[0], box[0] - pad) + by[0],
+        Math.min(far[1], box[1] - pad) + by[1],
+        Math.max(far[2], box[2] + pad) + by[0],
+        Math.max(far[3], box[3] + pad) + by[1],
+      ],
+      top - this.sy,
+    );
+    c.save();
+    c.translate(...by);
+    if (this.drag?.moved) for (const s of inOrder(items)) drawStroke(c, s);
+    c.beginPath();
+    c.rect(...edge(box, u));
+    this.dashes(c);
+    const [x, y] = moveAt(box, u);
+    c.translate(x, y);
+    c.scale(u, u);
+    moveKnob(c);
+    c.restore();
+  }
+  paintGhost(c, show) {
+    const { box, top } = this.ghost,
+      u = 1 / this.scale,
+      [x, y, w, h] = edge(box, u);
+    this.top.style.opacity = 1;
+    show([x - 4 * u, y - 4 * u, x + w + 4 * u, y + h + 4 * u], top - this.sy);
+    c.beginPath();
+    c.rect(x, y, w, h);
+    this.dashes(c);
   }
   paintSelection(c, show) {
     const { top, item } = this.sel,
@@ -723,32 +836,13 @@ export class Ink {
       c.lineWidth = 2;
       c.strokeStyle = '#2f7be6';
       c.fillStyle = '#fff';
-      if (id === 'move' || id === 'turn') {
-        c.fillStyle = '#1660cf';
-        c.beginPath();
-        c.arc(0, 0, 14, 0, 7);
-        c.fill();
-        c.strokeStyle = '#fff';
-        c.beginPath();
-        if (id === 'move') {
-          for (const [i, j] of [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-          ]) {
-            c.moveTo(0, 0);
-            c.lineTo(i * 8, j * 8);
-            c.moveTo(i * 5 - j * 3, j * 5 - i * 3);
-            c.lineTo(i * 8, j * 8);
-            c.lineTo(i * 5 + j * 3, j * 5 + i * 3);
-          }
-        } else {
-          c.arc(0, 0, 6.5, -0.2, 4.4);
-          c.moveTo(2.4, -4.4);
-          c.lineTo(6.4, -1.3);
-          c.lineTo(9.2, -5.4);
-        }
+      if (id === 'move') moveKnob(c);
+      else if (id === 'turn') {
+        knob(c);
+        c.arc(0, 0, 6.5, -0.2, 4.4);
+        c.moveTo(2.4, -4.4);
+        c.lineTo(6.4, -1.3);
+        c.lineTo(9.2, -5.4);
         c.stroke();
       } else if (bar !== undefined) {
         c.rotate(bar);
@@ -846,6 +940,7 @@ export class Ink {
         this.paintLive();
         this.onView(this);
       }
+      if (!this.moved && this.ghost) return;
       if (!this.moved) {
         // two quick taps switch between full width and the whole page
         const [x, y] = this.at(e),
@@ -856,7 +951,7 @@ export class Ink {
           this.select(found, i);
           return;
         }
-        if (this.sel) {
+        if (this.sel || this.group) {
           this.select(null);
           this.tapped = 0;
           return;
@@ -899,6 +994,123 @@ export class Ink {
     this.finish();
   }
 
+  /* ---- the lasso: several things picked at once ---- */
+  gather(items, page) {
+    this.select(null);
+    if (!items.length) return;
+    this.group = { items, page, top: page * (PH + GAP), box: around(items), far: union(items.map(box)) };
+    this.paintLive();
+    this.onSelect(this.group);
+  }
+  /** Starts moving the group: by its handle with anything, or from inside its frame with a finger or the lasso. */
+  grabs(e, finger) {
+    const [x, y] = this.at(e),
+      py = y - this.group.top,
+      u = 1 / this.scale,
+      [mx, my] = moveAt(this.group.box, u),
+      [l, t, w, h] = edge(this.group.box, u),
+      inFrame = x >= l && x <= l + w && py >= t && py <= t + h;
+    if (
+      Math.hypot(x - mx, py - my) > (finger ? 30 : 17) * u &&
+      !(inFrame && (finger || this.tool.tool === 'lasso'))
+    )
+      return false;
+    this.drag = { id: e.pointerId, from: [x, py], by: [0, 0], moved: false, sx: e.clientX, sy: e.clientY };
+    this.hold(e);
+    return true;
+  }
+  /** Some of the group always stays on its page, so it can be picked again. */
+  held(dx, dy) {
+    const [a, b, c, d] = this.group.box,
+      keep = 30,
+      between = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    return [between(dx, keep - c, PW - keep - a), between(dy, keep - d, PH - keep - b)].map(Math.round);
+  }
+  shiftGroup([dx, dy]) {
+    const { items, page } = this.group,
+      swaps = items.map((s) => [s, shifted(s, dx, dy)]);
+    this.make({ page, swaps, gone: [], added: [] });
+    this.gather(
+      swaps.map((p) => p[1]),
+      page,
+    );
+  }
+  duplicateGroup() {
+    const { items, page, box: b } = this.group,
+      by = (lo, hi, end) => (hi + 36 <= end - 20 || lo - 36 < 20 ? 36 : -36),
+      dx = by(b[0], b[2], PW),
+      dy = by(b[1], b[3], PH),
+      added = inOrderOf(this.note.pages[page].strokes, items).map((s) => copied(s, dx, dy));
+    this.make({ page, gone: [], added });
+    this.gather(added, page);
+  }
+  removeGroup() {
+    const { items, page } = this.group,
+      list = this.note.pages[page].strokes,
+      gone = items
+        .map((s) => [list.indexOf(s), s])
+        .filter(([i]) => i >= 0)
+        .sort((a, b) => b[0] - a[0]); // from the end, so the places before it still hold
+    this.select(null);
+    this.make({ page, gone, added: [] });
+  }
+  /** One change to a page, one undo, whatever it holds. */
+  make(op) {
+    this.step(op, 0, 1);
+    this.done(op);
+  }
+
+  /* ---- a change to look at first. The note stays as it is until keep(). ---- */
+  preview(sheet, { swaps = [], added = [], also = [] }) {
+    const page = this.note.pages.indexOf(sheet),
+      to = new Map(swaps);
+    if (page < 0 || swaps.some(([s]) => !sheet.strokes.includes(s))) return false;
+    this.finish();
+    this.select(null);
+    this.ghost = {
+      sheet,
+      top: page * (PH + GAP),
+      list: [...sheet.strokes.map((s) => to.get(s) ?? s), ...added],
+      box: around([...also, ...added, ...to.values()]),
+      swaps,
+      added,
+      also,
+    };
+    this.paint();
+    this.paintLive();
+    return true;
+  }
+  cancel() {
+    if (!this.ghost) return;
+    this.ghost = null;
+    this.paint();
+    this.paintLive();
+  }
+  keep() {
+    const { sheet, swaps, added, also } = this.ghost,
+      page = this.note.pages.indexOf(sheet);
+    this.ghost = null;
+    if (swaps.length || added.length) this.make({ page, swaps, gone: [], added });
+    this.gather([...also, ...swaps.map((p) => p[1]), ...added], page);
+  }
+  /** Scrolls just enough to show what is new. */
+  reveal() {
+    const { box, top } = this.ghost,
+      high = this.h / this.scale,
+      room = 40 / this.scale;
+    let y = this.sy;
+    if (top + box[3] + room > y + high) y = top + box[3] + room - high;
+    if (top + box[1] - room < y) y = top + box[1] - room;
+    this.moveTo(this.sx, y);
+  }
+  /** Something else was asked for: a change that is only shown goes away. True if there was one. */
+  hush() {
+    if (!this.ghost) return false;
+    this.cancel();
+    this.onPreview('gone');
+    return true;
+  }
+
   /** Short and nearly still. A pencil tip always slides a little. */
   isTap(e) {
     const b = boxOf({ pts: this.live.stroke.pts, size: -2 }); // without the usual margin
@@ -918,8 +1130,9 @@ export class Ink {
     );
   }
   select(item, page = 0) {
-    if (!item && !this.sel) return;
+    if (!item && !this.sel && !this.group) return;
     this.drop();
+    this.group = null;
     this.sel = item ? { item, page, top: page * (PH + GAP) } : null;
     if (this.note) this.paintLive();
     this.onSelect(this.sel);
@@ -927,6 +1140,13 @@ export class Ink {
   drop() {
     const g = this.drag;
     if (!g) return;
+    if (this.group) {
+      const { far, page } = this.group;
+      this.drag = null;
+      if (!g.moved) return this.onSelect(this.group);
+      this.repaintBox(page, far);
+      return this.shiftGroup(g.by);
+    }
     this.drag = null;
     if (g.moved) this.swap(g.next);
     else this.paintLive();
@@ -950,6 +1170,7 @@ export class Ink {
     this.onSelect(this.sel);
   }
   edit(change) {
+    if (this.sel?.item.kind === 'text' && 'size' in change) return; // its letters have a size of their own
     if (this.sel && (this.sel.item.kind !== 'image' || 'locked' in change))
       this.swap({ ...this.sel.item, ...change }, `edit ${Object.keys(change)}`);
   }
@@ -961,6 +1182,7 @@ export class Ink {
     this.swap(up ? dragged(o, 'move', [0, 0], [0, -up]) : o, `set ${key}`);
   }
   insert(item) {
+    this.hush();
     this.finish();
     this.select(null);
     const page = this.page,
@@ -1016,6 +1238,20 @@ export class Ink {
       if (v.gone.length) this.done({ page: v.pageIndex, gone: v.gone, added: [] });
       return;
     }
+    if (v.stroke.tool === 'lasso') {
+      this.paintLive();
+      const q = v.stroke.pts,
+        loop = Array.from({ length: q.length / 3 }, (_, i) => [q[i * 3], q[i * 3 + 1]]),
+        b = boxOf({ pts: q, size: -2 }),
+        found =
+          Math.hypot(b[2] - b[0], b[3] - b[1]) * this.scale < 10 && !v.closing
+            ? this.find(q[0], q[1], v.pageIndex, 14, true)
+            : null;
+      if (found)
+        this.select(found, v.pageIndex); // a tap picks one thing
+      else this.gather(caught(this.note.pages[v.pageIndex].strokes, loop), v.pageIndex);
+      return;
+    }
     const list = this.note.pages[v.pageIndex].strokes,
       s = v.stroke;
     list.push(s);
@@ -1058,6 +1294,8 @@ export class Ink {
         this.onSelect(this.sel);
       }
     } else {
+      const old = new Map((op.swaps ?? []).map((p) => [p[from], p[to]]));
+      if (old.size) list.forEach((s, i) => old.has(s) && (list[i] = old.get(s)));
       if (to === 0) {
         for (const s of op.added) list.splice(list.lastIndexOf(s), 1);
         for (const [i, s] of [...op.gone].reverse()) list.splice(i, 0, s);
@@ -1065,12 +1303,20 @@ export class Ink {
         for (const [i] of op.gone) list.splice(i, 1);
         list.push(...op.added);
       }
-      for (const s of [...op.added, ...op.gone.map((g) => g[1])]) this.repaintStroke(op.page, s);
+      const seen = [...op.added, ...op.gone.map((g) => g[1]), ...(op.swaps ?? []).flat()];
+      if (seen.length > 40) this.paint();
+      else for (const s of seen) this.repaintStroke(op.page, s);
       if (picked && !list.includes(picked)) this.select(null);
+      if (this.group?.page === op.page && !this.group.items.every((s) => list.includes(s))) {
+        const items = this.group.items.map((s) => old.get(s) ?? s);
+        if (items.every((s) => list.includes(s))) this.gather(items, op.page);
+        else this.select(null);
+      }
     }
     this.paintLive();
   }
   undo() {
+    if (this.hush()) return; // taking back what is only shown
     this.finish();
     const op = this.undoStack.pop();
     if (!op) return;
@@ -1079,6 +1325,7 @@ export class Ink {
     this.changed();
   }
   redo() {
+    if (this.hush()) return; // taking back what is only shown
     this.finish();
     const op = this.redoStack.pop();
     if (!op) return;
@@ -1088,18 +1335,21 @@ export class Ink {
   }
   setPaper(kind) {
     if (kind === this.note.paper) return;
+    this.hush();
     this.finish();
     const op = { paper: [this.note.paper, kind] };
     this.step(op, 0, 1);
     this.done(op);
   }
   addPage() {
+    this.hush();
     this.finish();
     const op = { sheet: { strokes: [] }, at: this.note.pages.length, added: true };
     this.turn(op, true);
     this.done(op);
   }
   removePage() {
+    this.hush();
     this.finish();
     if (this.note.pages.length < 2) return;
     const op = { sheet: this.note.pages[this.page], at: this.page, added: false };
