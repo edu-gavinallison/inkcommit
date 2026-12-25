@@ -45,8 +45,8 @@ export function createSync({
     const r = await get(url, {
       method,
       ...(body === undefined ? {} : { body, headers: { 'content-type': type } }),
-      signal: AbortSignal.timeout(Math.round(slow + size / 50)),
-    }); // big notes get longer
+      signal: AbortSignal.timeout(Math.round(slow + size / 8)),
+    }); // big things get longer: enough for about 8 KB a second
     if (r.status >= 500 && r.status !== 507) throw new Error(`The computer answered ${r.status}`);
     return r;
   }
@@ -145,21 +145,34 @@ export function createSync({
     again = true;
     return true;
   }
+  /** Sends a picture of each page as it was at a commit. False if they couldn't all be drawn, or the line is too slow for them. */
+  async function drawCommit(n, id) {
+    const old = await version(n, id),
+      of = old?.note.pages.length ?? 0;
+    for (let i = 0; i < of; i++) {
+      const jpg = await pictures(old, i);
+      if (!jpg) return false;
+      try {
+        const r = await ask(`/api/commits/${id}/pages/${i}?of=${of}`, 'PUT', jpg, 'image/jpeg');
+        if (!r.ok) return false;
+      } catch (e) {
+        if (e.name === 'TimeoutError') return false;
+        throw e;
+      }
+    }
+    return of > 0;
+  }
   /** Commits and images never change, so the computer only says which ones it lacks. */
   async function commits(n) {
     for (const id of known.get(n.id)?.missing ?? []) {
       const b = await blob(id);
       if (!b) continue;
       // The pictures go first, but a commit is never held up by them.
-      const old = await version(n, id);
-      for (let i = 0; i < (old?.note.pages.length ?? 0); i++) {
-        const jpg = await pictures(old, i);
-        if (!jpg) break;
-        const at = `/api/commits/${id}/pages/${i}?of=${old.note.pages.length}`;
-        if (!(await ask(at, 'PUT', jpg, 'image/jpeg')).ok) break;
-      }
+      await drawCommit(n, id);
       if ((await ask(`/api/commits/${id}`, 'PUT', JSON.stringify(b))).ok) again = true;
     }
+    const { undrawn } = known.get(n.id) ?? {};
+    if (undrawn && (await drawCommit(n, undrawn))) again = true;
     for (const id of known.get(n.id)?.images ?? []) {
       const p = await image(id);
       if (p && (await ask(`/api/images/${id}`, 'PUT', p.data, p.type)).ok) again = true;

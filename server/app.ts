@@ -179,6 +179,7 @@ export async function startApp({
           const { jpg, page, of } = await picture(req, at[4], url);
           if (!ID.test(id)) throw new Bad(400, 'Not a commit');
           if (!(await store.commitPicture(id, page, of, jpg))) throw new Bad(409, 'No note has this commit');
+          poke();
           return reply({ ok: true });
         }
         if (how === 'PUT commits') {

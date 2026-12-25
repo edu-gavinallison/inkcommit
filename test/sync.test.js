@@ -643,6 +643,37 @@ test('Claude never sees ink that is not committed, also when sorting is turned o
   assert.match(m.calls[0][2], /1 strokes$/);
   assert.equal(m.store.index.get(draft.id).read, undefined);
 });
+test('commits from before their pictures were sent get them now, so they are read and reach git', async (t) => {
+  const m = await mac(t, { settings: { ai: false, git: true } }),
+    a = device(m),
+    n = a.make('draft', 'Old'),
+    c = a.commit(n);
+  a.write(n);
+  await a.go();
+  await m.restart(() => fs.rm(path.join(m.data, 'commit-pages'), { recursive: true })); // as an older version left it
+  await fs.rm(path.join(m.data, 'mirror.json'), { force: true });
+  await m.settings.set({ ai: true });
+  const meta = async () => (await (await fetch(m.url + '/api/notes')).json()).notes[0];
+  assert.equal((await meta()).undrawn, c.id);
+  await a.crash().go(); // a device without the commit can't draw it, and says nothing wrong
+  assert.equal((await meta()).undrawn, c.id);
+  await a.go();
+  await until(() => m.store.index.get(n.id).read?.status === 'done');
+  assert.equal(m.store.index.get(n.id).read.ink, c.ink);
+  assert.equal((await meta()).undrawn, undefined);
+});
+test('a line too slow for pictures still gets the commits across', async (t) => {
+  const m = await mac(t, { settings: { ai: false } }),
+    a = device(m),
+    n = a.make(),
+    c = a.commit(n);
+  a.during = async (u) => {
+    if (u.includes('/commits/') && u.includes('/pages/')) throw new DOMException('slow', 'TimeoutError');
+  };
+  a.write(n);
+  await a.go();
+  assert.ok(await m.store.commit(c.id));
+});
 test('every commit becomes a real git commit; filing moves it; deleting removes it', async (t) => {
   const m = await mac(t, { settings: { ai: false, git: true } }),
     a = device(m),

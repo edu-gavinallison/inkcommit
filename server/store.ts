@@ -48,6 +48,8 @@ export type Meta = {
   read?: Reading;
   purged?: true;
   missing?: string[];
+  /** The newest commit, when its page pictures aren't here: older versions of the app didn't send them. */
+  undrawn?: string;
   images?: string[];
 };
 type Entry = {
@@ -162,7 +164,13 @@ export async function openStore(dir: string) {
   const missing = (e: Entry) => {
     const m = (e.info.commits ?? []).map((c) => c.id).filter((c) => !held.has(c));
     const i = (e.info.images ?? []).filter((x) => ID.test(x) && !seen.has(x));
-    return { ...(m.length ? { missing: m } : {}), ...(i.length ? { images: i } : {}) };
+    const c = ['sort', 'filed'].includes(e.info.state) ? e.info.commits?.at(-1) : undefined,
+      undrawn = c && held.has(c.id) && !drawn.has(c.id) && e.pictured !== c.ink ? c.id : '';
+    return {
+      ...(m.length ? { missing: m } : {}),
+      ...(undrawn ? { undrawn } : {}),
+      ...(i.length ? { images: i } : {}),
+    };
   };
   const meta = (id: string, e: Entry): Meta =>
     e.purged
@@ -273,6 +281,7 @@ export async function openStore(dir: string) {
         if ((await fs.readdir(part)).filter((f) => /^\d+\.jpg$/.test(f)).length >= of) {
           await fs.rename(part, path.join(drawings, id));
           drawn.add(id);
+          for (const e of index.values()) if (e.info.commits?.some((c) => c.id === id)) bump(e);
         }
         return true;
       }),
