@@ -24,7 +24,7 @@ export function drawVersion(el, pages, before, i, paper, marks, width) {
       o.width = el.width;
       o.height = el.height;
       x.scale(k, k);
-      for (const s of inOrder(list)) drawStroke(x, look ? { ...s, ...look } : s);
+      for (const s of inOrder(list)) drawStroke(x, look ? { ...s, ...look, fill: !!s.fill } : s);
       c.save();
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalAlpha = alpha;

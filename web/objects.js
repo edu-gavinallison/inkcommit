@@ -246,11 +246,93 @@ const DRAW = {
     };
   },
 };
+/* ---- typed text. Its box says how big the letters are, so it moves and resizes like everything else. ---- */
+const FACE = (size) => `500 ${size}px "Avenir Next", system-ui, sans-serif`,
+  LEAD = 1.25;
+let ruler;
+/** How wide a line of text is. Without a canvas, as in the tests, a fair guess. */
+export function wide(s, size) {
+  ruler ??= globalThis.document?.createElement('canvas').getContext('2d') ?? {
+    measureText: (x) => ({ width: x.length * 56 }),
+  };
+  ruler.font = FACE(100);
+  return (ruler.measureText(s).width * size) / 100;
+}
+export const letters = (o) => o.h / (o.o.s.split('\n').length * LEAD);
+/** Breaks lines that would be wider than `most`, between words where it can. */
+export function wrapped(s, size, most) {
+  const out = [];
+  for (const line of s.split('\n')) {
+    let cur = '';
+    for (const word of line.split(/(?<=\s)/)) {
+      if (cur && wide((cur + word).trimEnd(), size) > most) {
+        out.push(cur.trimEnd());
+        cur = '';
+      }
+      cur += word;
+      while (cur.length > 1 && wide(cur.trimEnd(), size) > most) {
+        let n = cur.length - 1;
+        while (n > 1 && wide(cur.slice(0, n), size) > most) n--;
+        out.push(cur.slice(0, n));
+        cur = cur.slice(n);
+      }
+    }
+    out.push(cur.trimEnd());
+  }
+  return out.join('\n');
+}
+const sized = (s, size) => {
+  const lines = s.split('\n');
+  return { w: Math.max(8, ...lines.map((l) => wide(l, size))), h: lines.length * size * LEAD };
+};
+export function typed(s, x, y, { size = 30, align = 'center', ...look } = {}) {
+  const { w, h } = sized(s, size);
+  return {
+    tool: 'obj',
+    id: crypto.randomUUID(),
+    kind: 'text',
+    name: 'Text',
+    color: '#16213d',
+    size: 3,
+    ...look,
+    o: { s, align },
+    x: x - w / 2,
+    y: y - h / 2,
+    w,
+    h,
+    rot: 0,
+  };
+}
+/** Other words or another letter size. The top left corner stays, or the middle when the text is centred. */
+export function retyped(o, s, size = letters(o)) {
+  const { w, h } = sized(s, size),
+    centred = o.o.align === 'center';
+  return {
+    ...o,
+    o: { ...o.o, s },
+    x: centred ? o.x + (o.w - w) / 2 : o.x,
+    y: centred ? o.y + (o.h - h) / 2 : o.y,
+    w,
+    h,
+  };
+}
+
 const made = new WeakMap();
 export function parts(o) {
   if (made.has(o)) return made.get(o);
   let r;
-  if (o.kind === 'line')
+  if (o.kind === 'text') {
+    const size = letters(o),
+      at = o.o.align === 'center' ? o.x + o.w / 2 : o.x;
+    r = {
+      lines: [],
+      texts: o.o.s
+        .split('\n')
+        .map((s, i) =>
+          words(s, at, o.y + (i + 0.5) * size * LEAD, o.o.align === 'center' ? 'center' : 'left', size),
+        ),
+    };
+  } else if (o.kind === 'line')
     r = {
       lines: [
         line(o.a, o.b),
@@ -290,8 +372,14 @@ export function drawObject(c, o) {
     l.p.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
     if (l.closed) c.closePath();
     if (o.fill && l.closed && isShape(o)) {
-      c.globalAlpha = 0.16;
+      // Its own colour, lightly, or a named one like a highlighter: what is written underneath stays readable.
+      const own = o.fill === true;
+      c.globalAlpha = own ? 0.16 : 1;
+      c.fillStyle = own ? o.color : o.fill;
+      c.globalCompositeOperation = own ? 'source-over' : 'multiply';
       c.fill();
+      c.globalCompositeOperation = 'source-over';
+      c.fillStyle = o.color;
     }
     c.globalAlpha = o.mark ? 0.42 : l.faint ? 0.22 : l.thin ? 0.5 : 1;
     c.lineWidth = l.faint ? 1.5 : l.thin ? size * 0.55 : l.heavy ? size * 1.9 : l.curve ? size * 1.3 : size;
@@ -302,7 +390,7 @@ export function drawObject(c, o) {
   c.globalAlpha = 1;
   c.textBaseline = 'middle';
   for (const t of texts) {
-    c.font = `500 ${t.size}px "Avenir Next", system-ui, sans-serif`;
+    c.font = FACE(t.size);
     c.textAlign = t.align;
     c.fillText(t.s, t.x, t.y);
   }
@@ -352,6 +440,7 @@ export function reach(o) {
 }
 
 export function onInk(o, x, y, r) {
+  if (o.kind === 'text') return inside(o, x, y, Math.min(r, 8));
   for (const { p, faint } of parts(o).lines)
     if (!faint)
       for (let i = 1; i < p.length; i++) {
@@ -412,10 +501,11 @@ export function handles(o, u) {
     ])
       out.push({ id, at: put(i, j) });
     const room = 70 * u;
-    if (o.kind !== 'image')
+    const whole = o.kind === 'image' || o.kind === 'text'; // these only grow in proportion
+    if (!whole)
       out.push({ id: 'e', at: put(1, 0), bar: rot + Math.PI / 2 }, { id: 's', at: put(0, 1), bar: rot });
-    if (o.kind !== 'image' && o.h > room) out.push({ id: 'w', at: put(-1, 0), bar: rot + Math.PI / 2 });
-    if (o.kind !== 'image' && o.w > room) out.push({ id: 'n', at: put(0, -1), bar: rot });
+    if (!whole && o.h > room) out.push({ id: 'w', at: put(-1, 0), bar: rot + Math.PI / 2 });
+    if (!whole && o.w > room) out.push({ id: 'n', at: put(0, -1), bar: rot });
   }
   if (isShape(o) || o.kind === 'image') out.push({ id: 'turn', at: put(0, -1, 34 * u) });
   out.push({ id: 'move', at: put(0, 1, 34 * u) });
