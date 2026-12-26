@@ -175,6 +175,29 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await p.click('#bar [aria-label="Undo"]');
     await has(p, 1);
   });
+  test('the eraser takes a number Claude typed, leaves the circle, and one undo brings it back', async (t) => {
+    const { p } = await open(t, { answer: () => FIVE });
+    await two(p);
+    await send(p, 'make five, numbered');
+    await press(p, /^Keep$/);
+    await has(p, 10);
+    const was = await first(p),
+      [a, b] = circles(was).map((s) => s.x + s.w / 2),
+      n = was.find((s) => s.kind === 'text' && s.o.s === '3'),
+      x = 200 + ((n.x + n.w / 2 - a) * 120) / (b - a);
+    await p.click('[aria-label="Eraser"]');
+    await p.mouse.move(x, 402);
+    await p.mouse.down();
+    await p.mouse.move(x + 4, 402, { steps: 3 });
+    await p.mouse.up();
+    await has(p, 9);
+    assert.deepEqual(
+      await first(p),
+      was.filter((s) => s.id !== n.id),
+    );
+    await p.click('#bar [aria-label="Undo"]');
+    await until(async () => JSON.stringify(await first(p)) === JSON.stringify(was), 'the number is back');
+  });
   test('typed text is placed, edited, resized, colored, and still there after a reload', async (t) => {
     const { p } = await open(t);
     await p.click('[aria-label="Insert"]');

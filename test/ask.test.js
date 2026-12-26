@@ -490,3 +490,17 @@ process.stdin.resume().on('end', () => console.log(JSON.stringify({ type: 'resul
   assert.equal((await (await send(ASK)).json()).answer.say, 'You help finish a drawing||true');
   assert.throws(() => steps('{"text":"x"}'));
 });
+
+test('the eraser takes typed text when it touches the letters, not beside them, and never when locked', async () => {
+  const { hits } = await import('../web/ink.js'),
+    o = typed('7', 500, 500, { size: 40 });
+  assert.ok(hits(o, 500, 500, 12));
+  assert.ok(!hits(o, 560, 500, 12));
+  assert.ok(!hits({ ...o, locked: true }, 500, 500, 12));
+  const two = typed('a long first line\nhi', 500, 500, { size: 40, align: 'left' });
+  assert.ok(hits(two, two.x + 10, two.y + 75, 12));
+  assert.ok(!hits(two, two.x + two.w - 10, two.y + 85, 12), 'the room beside a short line is empty');
+  const turned = { ...typed('sideways', 500, 500, { size: 40 }), rot: Math.PI / 2 };
+  assert.ok(hits(turned, 500, 420, 12));
+  assert.ok(!hits(turned, 420, 500, 12));
+});

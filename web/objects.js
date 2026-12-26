@@ -456,6 +456,19 @@ export function onInk(o, x, y, r) {
       }
   return false;
 }
+/** Whether an eraser this big touches the letters. The empty room beside a short line doesn't count. */
+export function onLetters(o, x, y, r) {
+  if (o.rot) [x, y] = spin([x, y], centre(o), -o.rot);
+  const size = letters(o);
+  return o.o.s.split('\n').some((s, i) => {
+    if (!s.trim()) return false;
+    const w = wide(s, size),
+      left = o.o.align === 'center' ? o.x + (o.w - w) / 2 : o.x,
+      dx = Math.max(left - x, 0, x - left - w),
+      dy = Math.max(Math.abs(y - o.y - (i + 0.5) * size * LEAD) - size * 0.4, 0);
+    return hyp(dx, dy) <= r;
+  });
+}
 export function inside(o, x, y, pad = 0) {
   if (o.kind === 'line') return onInk(o, x, y, pad + 8);
   if (o.rot) [x, y] = spin([x, y], centre(o), -o.rot);

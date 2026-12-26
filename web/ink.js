@@ -8,6 +8,7 @@ import {
   drawObject,
   reach,
   onInk,
+  onLetters,
   inside,
   handles,
   outline,
@@ -152,8 +153,9 @@ const segDist = (px, py, ax, ay, bx, by) => {
   return Math.hypot(px - ax - t * dx, py - ay - t * dy);
 };
 export function hits(s, x, y, r) {
-  // The eraser rubs out drawn shapes. Graphs, tables and locked things stay, so rubbing out ink on a chart can't take the chart.
-  if (isObj(s)) return !s.locked && isShape(s) && onInk(s, x, y, r);
+  // The eraser rubs out shapes and typed text. Graphs, tables and locked things stay, so rubbing out ink on a chart can't take the chart.
+  if (isObj(s))
+    return !s.locked && (s.kind === 'text' ? onLetters(s, x, y, r) : isShape(s) && onInk(s, x, y, r));
   const b = box(s),
     q = s.pts,
     reach = r + s.size / 2;
