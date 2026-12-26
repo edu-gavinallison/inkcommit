@@ -1,5 +1,6 @@
-// The size slider, the − 5 + buttons, and the colors and sizes to choose from.
-import { button, div } from './ui.js';
+// The size buttons and slider, the − 5 + buttons, and the colors and sizes to choose from.
+import { COMMON, RANGE, even, nextSize } from './sizes.js';
+import { button, div, menu } from './ui.js';
 
 export const PENS = [
     ['Navy', '#16213d'],
@@ -15,13 +16,68 @@ export const PENS = [
     ['Cyan', '#5fd4ff'],
     ['Pink', '#ff9ac4'],
   ];
-// Point size in page units, from a hair to a fat marker. The slider is finer at the small end.
-export const RANGE = { pen: [0.4, 80], marker: [6, 160], eraser: [4, 200] };
+const refresh = () => document.querySelectorAll('.size, .slide').forEach((x) => x.refresh?.());
+
+/** − 8 +, one step a tap, with hold to keep going. The number opens a long slider and common sizes. */
+export function sizer(label, tool, get, set, tint, scale) {
+  const el = div('size'),
+    put = (v) => {
+      set(v);
+      refresh();
+    };
+  const side = (sign, text) => {
+    const b = button(text, null, { 'aria-label': `${sign > 0 ? 'Larger' : 'Smaller'}: ${label}` }),
+      go = () => {
+        const v = nextSize(tool, get(), sign);
+        if (v !== get()) put(v);
+      };
+    b.onpointerdown = (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      // The bar may be built again while the button is held, so the window listens for the end.
+      const stop = (q) => {
+        if (q.pointerId !== e.pointerId) return;
+        clearTimeout(t);
+        for (const k of ['pointerup', 'pointercancel']) removeEventListener(k, stop);
+      };
+      for (const k of ['pointerup', 'pointercancel']) addEventListener(k, stop);
+      const again = () => {
+        go();
+        t = setTimeout(again, 90);
+      };
+      let t = setTimeout(again, 420);
+      go();
+    };
+    b.onclick = (e) => {
+      if (e.detail === 0) go();
+    }; // keyboard
+    return b;
+  };
+  const number = button('', () => {
+    const chips = COMMON[tool].map((v) => {
+        const b = button(`${v}`, () => put(v), { 'aria-label': `${label} ${v}` });
+        b.value = v;
+        return b;
+      }),
+      box = div('sizes', slider(label, tool, get, set, tint, scale), div('seg', ...chips));
+    box.classList.add('slide');
+    box.refresh = () => chips.forEach((b) => b.setAttribute('aria-pressed', +b.value === get()));
+    box.refresh();
+    menu(number, [box]);
+  });
+  el.refresh = () => {
+    number.textContent = get();
+    number.setAttribute('aria-label', `${label}: ${get()}`);
+  };
+  el.refresh();
+  el.append(side(-1, '−'), number, side(1, '+'));
+  return el;
+}
 
 /** Slide from the smallest point to the largest. The dot shows the true size on the page while you slide. */
-export function slider(label, tool, get, set, tint, scale) {
+function slider(label, tool, get, set, tint, scale) {
   const [lo, hi] = RANGE[tool],
-    el = div('size'),
+    el = div('slide'),
     knob = document.createElement('i'),
     at = () => Math.log(get() / lo) / Math.log(hi / lo);
   el.setAttribute('role', 'slider');
@@ -36,9 +92,9 @@ export function slider(label, tool, get, set, tint, scale) {
     el.setAttribute('aria-valuemax', hi);
   };
   const put = (p) => {
-    const v = lo * (hi / lo) ** Math.max(0, Math.min(1, p));
-    set(v < 3 ? +v.toFixed(1) : v < 12 ? Math.round(v * 2) / 2 : Math.round(v));
-    paint();
+    const v = even(tool, lo * (hi / lo) ** Math.max(0, Math.min(1, p)));
+    if (v !== get()) set(v);
+    refresh();
   };
   const rail = div('rail', knob);
   el.append(rail);
@@ -47,7 +103,11 @@ export function slider(label, tool, get, set, tint, scale) {
   el.onpointerdown = (e) => {
     e.preventDefault();
     const r = rail.getBoundingClientRect(),
+      below = (el.closest('.menu') ?? rail).getBoundingClientRect(),
       id = e.pointerId,
+      // Taking hold of the knob doesn't move it.
+      off = e.clientX - r.left - at() * r.width,
+      grip = Math.abs(off) < 24 ? off : 0,
       show = div('dot-show'),
       dot = document.createElement('i'),
       n = document.createElement('b');
@@ -55,22 +115,21 @@ export function slider(label, tool, get, set, tint, scale) {
     document.body.append(show);
     const go = (q) => {
       if (q.pointerId !== id) return;
-      put((q.clientX - r.left) / r.width);
+      if (q !== e || !grip) put((q.clientX - grip - r.left) / r.width);
       const d = Math.max(1, get() * scale() * (tool === 'pen' ? 0.9 : 1));
       dot.style.cssText = `width:${d}px;height:${d}px;background:${tint()}`;
       n.textContent = get();
       const w = show.offsetWidth;
       show.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, r.left + at() * r.width - w / 2))}px`;
       show.style.top =
-        r.bottom + show.offsetHeight + 24 < innerHeight
-          ? `${r.bottom + 22}px`
-          : `${r.top - show.offsetHeight - 22}px`;
+        below.bottom + show.offsetHeight + 12 < innerHeight
+          ? `${below.bottom + 10}px`
+          : `${below.top - show.offsetHeight - 10}px`;
     };
     const end = (q) => {
       if (q.pointerId !== id) return;
       show.remove();
       for (const [t, f] of on) removeEventListener(t, f);
-      document.querySelectorAll('.size').forEach((x) => x.refresh?.());
     };
     const on = [
       ['pointermove', go],
@@ -84,7 +143,8 @@ export function slider(label, tool, get, set, tint, scale) {
     const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
     if (d) {
       e.preventDefault();
-      put(at() + d * 0.04);
+      set(nextSize(tool, get(), d));
+      refresh();
     }
   };
   return el;

@@ -43,7 +43,7 @@ npm start
 
 Open http://localhost:4340. If another program uses that port, pick a different one: `PORT=4341 npm start`. Only one Inkcommit can use a data folder at a time.
 
-Write with a pencil that your tablet supports, or with a mouse. Fingers don't write: they move and zoom the page, and move or resize an object you picked. To pick one, tap it with a finger, or press and hold on its line. To pick several things, ink included, draw around them with the lasso. Group keeps them together: after that a tap picks all of them, until you choose Ungroup.
+Write with a pencil that your tablet supports, or with a mouse. The − and + in the bar change the size of the pen, highlighter or eraser, and the number between them opens a slider. Each note opens with the sizes you last used in it on that device, and a new note starts at 8. Fingers don't write: they move and zoom the page, and move or resize an object you picked. To pick one, tap it with a finger, or press and hold on its line. To pick several things, ink included, draw around them with the lasso. Group keeps them together: after that a tap picks all of them, until you choose Ungroup.
 
 ### On a tablet
 

@@ -504,3 +504,32 @@ test('the eraser takes typed text when it touches the letters, not beside them, 
   assert.ok(hits(turned, 500, 420, 12));
   assert.ok(!hits(turned, 420, 500, 12));
 });
+
+test('sizes go up and down by even steps, stay in range, and come back to the same number', async () => {
+  const { nextSize, even, RANGE } = await import('../web/sizes.js');
+  assert.deepEqual(
+    [nextSize('pen', 8, 1), nextSize('pen', 8, -1), nextSize('pen', 3.2, 1), nextSize('pen', 40, -1)],
+    [9, 7.5, 3.5, 39],
+  );
+  for (const tool of Object.keys(RANGE)) {
+    const [lo, hi] = RANGE[tool],
+      seen = [lo];
+    while (seen.at(-1) < hi) {
+      const v = nextSize(tool, seen.at(-1), 1);
+      assert.ok(v > seen.at(-1), `${tool} is stuck at ${v}`);
+      assert.equal(even(tool, v), v, 'the slider stops there too');
+      seen.push(v);
+    }
+    for (let i = seen.length - 1; i > 0; i--) assert.equal(nextSize(tool, seen[i], -1), seen[i - 1]);
+    assert.equal(nextSize(tool, hi, 1), hi);
+    assert.equal(nextSize(tool, lo, -1), lo);
+  }
+});
+test('a note starts at 8, then at the size of its newest ink, then at what was chosen in it', async () => {
+  const { sizesFor } = await import('../web/sizes.js'),
+    note = { pages: [{ strokes: [] }] };
+  assert.deepEqual(sizesFor(note), { pen: 8, marker: 8, eraser: 8 });
+  note.pages[0].strokes.push({ tool: 'pen', size: 3 }, { tool: 'pen', size: 5 }, { tool: 'obj', size: 9 });
+  assert.deepEqual(sizesFor(note), { pen: 5, marker: 8, eraser: 8 });
+  assert.deepEqual(sizesFor(note, { pen: 12, eraser: 40 }), { pen: 12, marker: 8, eraser: 40 });
+});

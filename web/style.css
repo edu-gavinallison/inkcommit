@@ -1014,20 +1014,52 @@ mark {
   width: 100%;
 }
 
-/* size: thin end to thick end */
+/* size: − 8 +, and the slider from the thin end to the thick end */
 .size {
-  width: 132px;
-  height: 44px;
-  padding: 0 14px;
+  display: flex;
+  flex: none;
+}
+#quick .size {
+  margin-left: 8px;
+}
+#bar .size button,
+#quick .size button {
+  min-width: 40px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 22px;
+  touch-action: none;
+}
+#bar .size button:nth-child(2),
+#quick .size button:nth-child(2) {
+  min-width: 42px;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sizes {
+  width: min(420px, calc(100vw - 48px));
+  padding: 6px;
+}
+.sizes .slide {
+  height: 56px;
+  padding: 0 18px;
   display: flex;
   align-items: center;
   touch-action: none;
   cursor: pointer;
-  flex: none;
   border-radius: 8px;
 }
-.size:focus-visible {
+.sizes .slide:focus-visible {
   outline: 2px solid var(--accent);
+}
+.sizes .seg {
+  display: flex;
+}
+.menu .sizes .seg button {
+  flex: 1;
+  padding: 0;
+  text-align: center;
 }
 .rail {
   position: relative;
@@ -1437,9 +1469,9 @@ mark {
   }
 }
 @media (max-width: 800px) {
-  #bar .size {
-    width: 92px;
-    padding: 0 10px;
+  #bar .size button,
+  #bar .size button:nth-child(2) {
+    min-width: 34px;
   }
   #bar .ink {
     min-width: 36px;

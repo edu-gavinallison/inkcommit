@@ -22,7 +22,8 @@ import { showHistory } from './history.js';
 import { createSync, touch, dirty, blank, fork } from './sync.js';
 import { makePdf } from './pdf.js';
 import { $, ago, ask, button, count, div, esc, hushUndo, I, icon, menu, toast } from './ui.js';
-import { MARKS, PENS, slider } from './controls.js';
+import { MARKS, PENS, sizer } from './controls.js';
+import { sizesFor } from './sizes.js';
 import { createInserts } from './inserts.js';
 import { createQuick } from './quick.js';
 import { createAsk } from './ask.js';
@@ -856,7 +857,7 @@ let ink,
   open = null,
   kind = 'pen',
   color = { pen: 0, marker: 0 },
-  size = { pen: 3.2, marker: 32, eraser: 24 },
+  size = sizesFor(newNote()),
   savedAt = Promise.resolve(),
   timer;
 
@@ -870,6 +871,23 @@ const store = (...n) =>
     toast('This device couldn’t save the page. Keep the note open and free up some space.');
     throw e;
   }));
+/** The tool sizes of each note, on this device only: choosing another pen is not a change to the note. */
+const SIZES = 'sizes',
+  allSizes = () => {
+    try {
+      return JSON.parse(localStorage.getItem(SIZES)) ?? {};
+    } catch {
+      return {};
+    }
+  },
+  putSizes = (all) => {
+    try {
+      localStorage.setItem(SIZES, JSON.stringify(all));
+    } catch {
+      /* full: the sizes are only not remembered */
+    }
+  },
+  keepSizes = (id) => putSizes({ ...allSizes(), [id]: size });
 /** Save a change here now, and send it to your computer shortly. */
 function keep(n) {
   touch(n);
@@ -1024,6 +1042,7 @@ function openNote(n) {
   if (n.state === 'gone') return toast('Put this note back first. Use the dots under it.');
   hushUndo();
   open = n;
+  size = sizesFor(n.note, allSizes()[n.id]);
   $('#library').hidden = true;
   $('#writer').hidden = false;
   ink ??= new Ink($('#sheet'), {
@@ -1257,12 +1276,13 @@ function bar() {
     ...(kind === 'lasso'
       ? []
       : [
-          slider(
+          sizer(
             `${kind === 'pen' ? 'Pen' : kind === 'marker' ? 'Highlighter' : 'Eraser'} size`,
             kind,
             () => size[kind],
             (v) => {
               size[kind] = ink.tool.size = v;
+              keepSizes(open.id);
               if (ink.sel && kind !== 'eraser') ink.edit({ size: v });
             },
             () => (kind === 'eraser' ? '#8b93a1' : ink?.tool.color),
@@ -1561,6 +1581,7 @@ try {
   tidyCommits().catch(() => {});
   tidyImages(new Set(saved.flatMap((n) => n.images ?? []))).catch(() => {});
   items = saved.filter((n) => !old.includes(n)).sort((a, b) => b.when - a.when);
+  putSizes(Object.fromEntries(Object.entries(allSizes()).filter(([id]) => items.some((n) => n.id === id))));
 } catch {
   toast('Saved pages couldn’t be read on this device.');
 }

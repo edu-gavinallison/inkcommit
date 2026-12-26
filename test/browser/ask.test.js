@@ -476,6 +476,66 @@ describe('several things at once, and Claude', { concurrency: 4 }, () => {
     await p.locator('#panel').waitFor({ state: 'hidden' });
     assert.equal(JSON.stringify(await first(p)), was);
   });
+  test('sizes are set exactly, and each note opens with its own', async (t) => {
+    const { p } = await open(t),
+      now = (name) => p.locator(`#bar [aria-label^="${name} size: "]`).textContent(),
+      line = async (y) => {
+        await p.mouse.move(200, y);
+        await p.mouse.down();
+        await p.mouse.move(400, y + 30, { steps: 5 });
+        await p.mouse.up();
+      };
+    assert.equal(await now('Pen'), '8');
+    await line(300);
+    await has(p, 1);
+    assert.equal((await first(p))[0].size, 8);
+    await p.click('#bar [aria-label="Larger: Pen size"]');
+    await p.click('#bar [aria-label="Larger: Pen size"]');
+    await p.click('#bar [aria-label="Smaller: Pen size"]');
+    assert.equal(await now('Pen'), '9');
+    // Holding keeps going, and stops when let go.
+    const plus = await p.locator('#bar [aria-label="Larger: Pen size"]').boundingBox();
+    await p.mouse.move(plus.x + 15, plus.y + 20);
+    await p.mouse.down();
+    await until(async () => +(await now('Pen')) >= 12);
+    await p.mouse.up();
+    const held = await now('Pen');
+    await p.waitForTimeout(300);
+    assert.equal(await now('Pen'), held);
+    // The number opens the slider and the common sizes.
+    await p.click('[aria-label="Eraser"]');
+    assert.equal(await now('Eraser'), '8');
+    await p.click('#bar [aria-label^="Eraser size: "]');
+    await p.click('.sizes [aria-label="Eraser size 40"]');
+    assert.equal(await now('Eraser'), '40');
+    const knob = await p.locator('.sizes .rail i').boundingBox(),
+      [x, y] = [knob.x + knob.width / 2 + 6, knob.y + knob.height / 2];
+    await p.mouse.move(x, y);
+    await p.mouse.down();
+    assert.equal(await now('Eraser'), '40', 'taking hold of the knob changes nothing');
+    await p.mouse.move(x + 60, y, { steps: 4 });
+    await p.mouse.up();
+    const rubber = await now('Eraser');
+    assert.ok(+rubber > 40);
+    await p.keyboard.press('Escape');
+    await p.click('[aria-label="Pen"]');
+    await line(500);
+    await has(p, 2);
+    assert.equal((await first(p))[1].size, +held);
+    // After the app is opened again the note has its sizes, and a new note starts at 8.
+    await p.reload();
+    await p.locator('#main .paper').first().click();
+    await p.locator('#bar .go').waitFor();
+    assert.equal(await now('Pen'), held);
+    await p.click('[aria-label="Eraser"]');
+    assert.equal(await now('Eraser'), rubber);
+    await p.click('[aria-label="Back to notes"]');
+    await p.click('#new');
+    await p.locator('#bar .go').waitFor();
+    assert.equal(await now('Eraser'), '8');
+    await p.click('[aria-label="Pen"]');
+    assert.equal(await now('Pen'), '8');
+  });
   test('every tool fits in the bar on a tablet held upright', async (t) => {
     const { p } = await open(t, { size: { width: 820, height: 1180 } });
     for (const width of [820, 768, 744]) {

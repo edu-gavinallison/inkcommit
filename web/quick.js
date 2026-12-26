@@ -12,7 +12,7 @@ import {
   wrapped,
 } from './objects.js';
 import { FILLS } from './plan.js';
-import { PENS, slider, stepper } from './controls.js';
+import { PENS, sizer, stepper } from './controls.js';
 import { $, askText, button, div, esc, icon, menu } from './ui.js';
 
 const BOOK = '<path d="M7 4h10v16l-5-4-5 4z"/>';
@@ -270,7 +270,7 @@ export function createQuick({ ink, saveTemplate, several }) {
     if (o.kind !== 'text')
       common.push(
         b(DASH, 'Dashed', () => ink().edit({ dash: !o.dash }), !!o.dash),
-        slider(
+        sizer(
           'Line size',
           o.mark ? 'marker' : 'pen',
           () => now().size,
